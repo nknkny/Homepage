@@ -324,8 +324,29 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.credentials.outputs.mode }}
+          PROJECT: ${{ steps.target.outputs.project }}
+          ORIGIN: ${{ steps.target.outputs.origin }}
         run: |
           set -euo pipefail
+          # Pages-scoped credentials need not have user/account profile permissions.
+          # Verify the actual deployment target without exposing secrets or response bodies.
+          if [ "$MODE" = api-token ]; then
+            [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]] || { echo 'CF_ACCOUNT_ID_FORMAT_INVALID' >&2; exit 1; }
+            [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo 'CF_PROJECT_FORMAT_INVALID' >&2; exit 1; }
+            response=$(mktemp)
+            trap 'rm -f "$response"' EXIT
+            http=$(curl --silent --show-error --max-time 30 -o "$response" -w '%{http_code}' \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT")
+            if [ "$http" != 200 ] || ! jq -e --arg p "$PROJECT" --arg o "$ORIGIN" '.success==true and .result.name==$p and ("https://"+.result.subdomain)==$o and .result.production_branch=="main"' "$response" >/dev/null; then
+              printf 'CF_PAGES_TARGET_CHECK_FAILED HTTP=%s codes=' "$http" >&2
+              jq -r '[.errors[]? | .code | select(type=="number")] | join(",")' "$response" >&2 || true
+              exit 1
+            fi
+            echo 'CLOUDFLARE_AUTH=PASS_PAGES_TARGET'
+            exit 0
+          fi
           if npx --yes wrangler@4.119.0 whoami >/dev/null 2>&1; then
             echo 'CLOUDFLARE_AUTH=PASS_EXISTING'
             exit 0
