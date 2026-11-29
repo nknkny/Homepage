@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
+const {webcrypto}=require('node:crypto');
 const source=fs.readFileSync('dist/assets/pages/guest-request.js','utf8');
 const storage=new Map();
 const persistent={
@@ -23,19 +24,21 @@ function formPage(){
  const btn={disabled:false,textContent:'依頼を送信する'};
  const form={elements:{namedItem:n=>controls[n]||null},addEventListener:(e,cb)=>callbacks[e]=cb,reportValidity:()=>true,querySelector:(q)=>q.startsWith('button')?btn:null,querySelectorAll:()=>Object.values(controls)};
  const banner={hidden:true},remember={checked:true};
+ const requests=[];let failNext=false;
  const extras={requestForm:form,requestStatus:{},savedInfoBanner:banner,rememberDetails:remember,reuseSavedInfo:{addEventListener:(e,cb)=>callbacks.reuse=cb},forgetSavedInfo:{addEventListener:(e,cb)=>callbacks.forget=cb}};
  const location={href:'request.html'},session=new Map();
  const env={
   document:{getElementById:id=>extras[id]||null},
   localStorage:persistent,
-  sessionStorage:{setItem:(k,v)=>session.set(k,v),getItem:k=>session.get(k)||null},
+  sessionStorage:{setItem:(k,v)=>session.set(k,v),getItem:k=>session.get(k)||null,removeItem:k=>session.delete(k)},
+  crypto:webcrypto,
   location,
   window:{},
   AkiyaUI:{formData:()=>Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.value])),busy:()=>{},show:(_,msg)=>marks.push(msg)},
-  AkiyaAPI:{submit:async(a,p)=>{assert.equal(a,'create_guest_request');assert.equal(p.attendancePreference,undefined);return {ok:true,requestId:'AKR-20261113-AABBCCDDEEFF0011',guestToken:'TEST_TOKEN_'.repeat(4),canPayNow:true};}},
+  AkiyaAPI:{submit:async(a,p)=>{assert.equal(a,'create_guest_request');assert.equal(p.attendancePreference,undefined);assert.match(p.guestRetryToken,/^[a-f0-9]{64}$/);requests.push(p.guestRetryToken);if(failNext){failNext=false;throw Error('simulated network failure')}return {ok:true,requestId:'AKR-20261113-AABBCCDDEEFF0011',guestToken:'TEST_TOKEN_'.repeat(4),canPayNow:true};}},
  };
  vm.runInNewContext(source,env,{filename:'guest-request.js'});
- return {controls,callbacks,banner,remember,location,session,marks};
+ return {controls,callbacks,banner,remember,location,session,marks,requests,failOnce:()=>{failNext=true}};
 }
 (async()=>{
  const first=formPage();
@@ -46,7 +49,17 @@ function formPage(){
  Object.assign(first.controls.requestRelationship,{value:'所有者本人'});
  Object.assign(first.controls.propertyStatus,{value:'現在空き家'});
  Object.assign(first.controls.accessPermission,{value:'所有者本人として依頼する'});
+ assert.equal(first.remember.checked,false,'Default must be opt-in');
+ first.remember.checked=true;
+ first.failOnce();
  await first.callbacks.submit({preventDefault(){}});
+ assert.equal(first.location.href,'request.html');
+ assert.equal(first.session.get('akiya_guest_request_retry_v1'),first.requests[0]);
+ await first.callbacks.submit({preventDefault(){}});
+ assert.equal(first.requests[0],first.requests[1],'Retry must reuse the same secure token');
+ assert.equal(first.session.has('akiya_guest_request_retry_v1'),false);
+ await first.callbacks.submit({preventDefault(){}});
+ assert.equal(first.requests.length,2,'Accepted order must not submit again');
  assert(first.location.href.includes('checkout.html?request_id=AKR-'));
  assert.equal(first.session.get('akiya_pending_guest_request_id'),'AKR-20261113-AABBCCDDEEFF0011');
  const saved=JSON.parse(persistent.getItem('akiya_customer_prefill_v1'));
@@ -56,6 +69,9 @@ function formPage(){
  assert.equal(saved.data.requestConsent,undefined,'Agreement must be reconfirmed');
  const repeat=formPage();
  assert.equal(repeat.banner.hidden,false,'Saved-information banner should appear');
+ assert.equal(repeat.controls.customerName.value,'','Saved details must not be automatically exposed');
+ assert.equal(repeat.remember.checked,false);
+ repeat.callbacks.reuse();
  assert.equal(repeat.controls.customerName.value,'テスト利用者');
  assert.equal(repeat.controls.customerEmail.value,'unit-test@example.com');
  assert.equal(repeat.controls.propertyAddress.value,'青森県青森市架空町1-1');
@@ -73,5 +89,5 @@ function formPage(){
  noSave.remember.checked=false;
  await noSave.callbacks.submit({preventDefault(){}});
  assert.equal(persistent.getItem('akiya_customer_prefill_v1'),null,'Opt-out must not save data');
- console.log('PASS: initial submit, safe local storage, repeat autofill, permission reconfirmation, delete, opt-out, no attendance');
+ console.log('PASS: initial submit, safe local storage, explicit reuse, retry token, repeat-submit rejection, permission reconfirmation, delete, opt-out, no attendance');
 })().catch(e=>{console.error(e);process.exitCode=1});
