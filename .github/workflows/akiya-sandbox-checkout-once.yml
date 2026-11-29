@@ -1,0 +1,85 @@
+name: Akiya isolated sandbox checkout test
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/akiya-sandbox-checkout-once.yml']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Run one isolated test of Stripe-hosted sandbox checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p akiya-sandbox-browser && cd akiya-sandbox-browser
+          npm install --no-audit --no-fund --save-exact playwright@1.56.1
+          npx playwright install chromium
+          cat > checkout.cjs <<'NODE'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          (async()=>{
+            const initial=new URL('https://buy.stripe.com/test_4gM9AUe8R0ul7QydPOcV200');
+            assert.equal(initial.hostname,'buy.stripe.com');
+            assert(initial.pathname.startsWith('/test_'));
+            initial.searchParams.set('client_reference_id','QA-SANDBOX-20261129-'+process.env.GITHUB_RUN_ID);
+            const browser=await chromium.launch({headless:true});
+            try {
+              const page=await browser.newPage({locale:'en-US'});
+              page.setDefaultTimeout(18000);
+              let returned=false;
+              await page.route('https://akiya-pocket-aomori.pages.dev/**',async route=>{
+                returned=new URL(route.request().url()).pathname==='/payment-success.html';
+                await route.fulfill({status:200,contentType:'text/plain',body:'Isolated QA return; no production request'});
+              });
+              await page.goto(initial.toString(),{waitUntil:'domcontentloaded',timeout:30000});
+              const host=new URL(page.url()).hostname;
+              assert(['buy.stripe.com','checkout.stripe.com'].includes(host));
+              const body=page.locator('body');
+              await page.waitForFunction(()=>/test mode|テストモード|sandbox/i.test(document.body.innerText),{},{timeout:20000});
+              assert(/3[,. ]?480/.test(await body.innerText()));
+              console.log('SANDBOX_MODE_AND_PRICE_PASS');
+              const field=async(s,value,required=true)=>{
+                const loc=page.locator(s).first();
+                if(required)await loc.waitFor({state:'visible'});
+                if(await loc.isVisible())await loc.fill(value);
+              };
+              await field('input[name="email"],input[type="email"]','qa-checkout@example.invalid');
+              const card=page.locator('input[name="cardNumber"],input[autocomplete="cc-number"]').first();
+              if(!await card.isVisible()){
+                const cardChoice=page.getByRole('button',{name:/^card$|^カード$/i}).first();
+                if(await cardChoice.isVisible())await cardChoice.click();
+              }
+              await field('input[name="cardNumber"],input[autocomplete="cc-number"]','4242424242424242');
+              await field('input[name="cardExpiry"],input[autocomplete="cc-exp"]','1230');
+              await field('input[name="cardCvc"],input[autocomplete="cc-csc"]','123');
+              await field('input[name="billingName"],input[autocomplete="cc-name"]','QA SANDBOX',false);
+              const country=page.locator('select[name="billingCountry"]').first();
+              if(await country.isVisible())await country.selectOption('JP');
+              await field('input[name="billingPostalCode"],input[autocomplete="postal-code"]','1000001',false);
+              const challenge=page.locator('iframe[src*="captcha"],iframe[title*="challenge" i]').first();
+              if(await challenge.isVisible())throw Error('Security challenge present; no bypass attempted');
+              const submit=page.locator('button[type="submit"]:visible').last();
+              await submit.waitFor({state:'visible'});
+              assert(/pay|支払/i.test(await submit.innerText()));
+              console.log('SANDBOX_CARD_FORM_PASS');
+              await submit.click();
+              await page.waitForURL(u=>u.hostname==='akiya-pocket-aomori.pages.dev'&&u.pathname==='/payment-success.html',{timeout:45000});
+              assert(returned);
+              console.log('SANDBOX_CHECKOUT_RETURN_PASS');
+            } finally{await browser.close()}
+          })().catch(e=>{console.error('SANDBOX_CHECKOUT_FAILED',e.name,String(e.message).split('\n')[0].replace(/https?:\/\/\S+/g,'[URL]'));process.exitCode=1});
+          NODE
+          node checkout.cjs
+      - name: Publish check result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ job.status }}
+        run: |
+          if [ "$RESULT" = success ]; then state=success; else state=failure; fi
+          jq -n --arg state "$state" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{state:$state,context:"akiya/sandbox-checkout-once",description:"Isolated sandbox; no live payment",target_url:$url}' | gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" --input - >/dev/null
