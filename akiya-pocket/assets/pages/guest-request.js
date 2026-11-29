@@ -5,7 +5,9 @@
   // Use existing server-allowed event names, with a separate guest funnel category.
   // Never include customer input, address, email, request ID or guest token.
   function funnel(type,label){try{const a=window.AkiyaAnalytics;if(a&&typeof a.publicTrack==='function')void Promise.resolve(a.publicTrack(type,{contentCategory:'guest_request',contentId:'guest_request',actionLabel:label})).catch(()=>{});}catch{}}
-  let started=false,submitting=false;
+  let started=false,submitting=false,accepted=false;
+  const RETRY_KEY='akiya_guest_request_retry_v1';
+  function retryToken(){let token=sessionStorage.getItem(RETRY_KEY);if(!/^[a-f0-9]{64}$/.test(token||'')){const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);token=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');sessionStorage.setItem(RETRY_KEY,token)}return token}
   funnel('trigger_page_view','guest_request_view');
   f.addEventListener('input',()=>{if(!started){started=true;funnel('value_engagement','guest_request_start')}});
   f.addEventListener('change',()=>{if(!started){started=true;funnel('value_engagement','guest_request_start')}});
@@ -26,7 +28,8 @@
     }
   }
   let previous=readSaved();
-  if(previous){fill(previous);banner.hidden=false;}
+  if(remember)remember.checked=false;
+  if(previous&&banner)banner.hidden=false;
   document.getElementById('reuseSavedInfo')?.addEventListener('click',()=>{const v=readSaved();if(v){fill(v);AkiyaUI.show(status,'前回の情報を入力しました。内容をご確認ください。',true)}});
   document.getElementById('forgetSavedInfo')?.addEventListener('click',()=>{del();previous=null;banner.hidden=true;remember.checked=false;AkiyaUI.show(status,'保存した入力情報を削除しました。現在の入力内容は残っています。',true)});
   function save(){
@@ -36,19 +39,21 @@
     try{localStorage.setItem(KEY,JSON.stringify({version:1,savedAt:Date.now(),data}))}catch{}
   }
   f.addEventListener('submit',async function(ev){
-    ev.preventDefault();if(submitting||!f.reportValidity())return;
+    ev.preventDefault();if(accepted||submitting||!f.reportValidity())return;
     submitting=true;funnel('trigger_cta_click','guest_request_submit');
     const btn=f.querySelector('button[type="submit"]');AkiyaUI.busy(btn,true);
     try{
       const data=AkiyaUI.formData(f);
       delete data.rememberDetails;
       if(window.AkiyaAnalytics)Object.assign(data,AkiyaAnalytics.acquisitionPayload());
+      data.guestRetryToken=retryToken();
       const r=await AkiyaAPI.submit('create_guest_request',data);
       if(!r.ok)throw Error(r.message||'送信に失敗しました。');
       funnel('value_engagement','guest_request_accepted');
-      save();
       sessionStorage.setItem('akiya_guest_'+r.requestId,r.guestToken);
       sessionStorage.setItem('akiya_pending_guest_request_id',r.requestId);
+      accepted=true;save();
+      sessionStorage.removeItem(RETRY_KEY);
       AkiyaUI.show(status,'受付番号 '+r.requestId+'：'+(r.message||'依頼を受け付けました。'),true);
       if(r.canPayNow)location.href='checkout.html?request_id='+encodeURIComponent(r.requestId);
       else {
@@ -56,6 +61,6 @@
         status.scrollIntoView({behavior:'smooth',block:'center'});
       }
     }catch(err){funnel('value_engagement','guest_request_error');AkiyaUI.show(status,err?.message||'通信に失敗しました。')}
-    finally{submitting=false;AkiyaUI.busy(btn,false)}
+    finally{submitting=false;if(!accepted)AkiyaUI.busy(btn,false)}
   });
 })();
