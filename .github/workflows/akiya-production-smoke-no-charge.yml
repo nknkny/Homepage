@@ -28,34 +28,47 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$1" -f context=akiya/no-charge-production-smoke -f description="$2" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
           }
           status pending 'Read-only health and rejection checks'
-          trap 'status failure "One or more smoke checks failed"' ERR
+          stage=initialization
+          trap 'echo "SMOKE_FAILED stage=$stage line=$LINENO"; status failure "Smoke failed at $stage"' ERR
           body=$(mktemp)
           trap 'rm -f "$body"' EXIT
           get() { curl -fsS --max-time 20 --retry 1 -H "Origin: $ORIGIN" "$1" -o "$body"; }
           post() { curl -sS --max-time 20 -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -X POST --data "$2" -o "$body" -w '%{http_code}' "$1"; }
+          stage=deployment_marker
           get "$ORIGIN/DEPLOYMENT.json"
           jq -e --arg o "$ORIGIN" '.canonicalOrigin==$o and .sourceSha=="fb748052e26167a994dce86851171910c71bb243"' "$body" >/dev/null
           for page in request.html checkout.html payment-success.html; do
+            stage="public_$page"
             get "$ORIGIN/$page"
             test -s "$body"
           done
+          stage=guest_api_health
           get "$API"
           jq -e '.ok==true and .ready==true and .emailSending==false' "$body" >/dev/null
+          stage=payment_api_health
           get "$PAY"
           jq -e '.ok==true and .ready==true and .amountJpy==3480 and .paymentLinkReady==true' "$body" >/dev/null
           for action in get_guest_request start_guest_payment verify_guest_payment; do
+            stage="$action"
             payload=$(jq -nc --arg a "$action" '{action:$a,requestId:"AKR-QA-NONEXISTENT-20261129",guestToken:"invalid-smoke-test",finalConsent:"yes"}')
             code=$(post "$API" "$payload")
+            echo "SMOKE_HTTP stage=$stage code=$code"
             test "$code" = 404
             jq -e '.ok==false and .code=="REQUEST_NOT_FOUND"' "$body" >/dev/null
           done
+          stage=membership_disabled
           code=$(post "$API" '{"action":"register_member"}')
+          echo "SMOKE_HTTP stage=$stage code=$code"
           test "$code" = 410
           jq -e '.ok==false and .code=="MEMBERSHIP_DISABLED"' "$body" >/dev/null
+          stage=webhook_missing_signature
           code=$(post "$WEBHOOK" '{}')
+          echo "SMOKE_HTTP stage=$stage code=$code"
           test "$code" = 400
           jq -e '.ok==false and .error=="INVALID_STRIPE_SIGNATURE"' "$body" >/dev/null
+          stage=webhook_expired_signature
           code=$(curl -sS --max-time 20 -H 'Content-Type: application/json' -H 'stripe-signature: t=1,v1=invalid' -X POST --data '{}' -o "$body" -w '%{http_code}' "$WEBHOOK")
+          echo "SMOKE_HTTP stage=$stage code=$code"
           test "$code" = 400
           jq -e '.ok==false and .error=="INVALID_STRIPE_SIGNATURE"' "$body" >/dev/null
           status success 'Health and rejection checks passed; no charge or order'
