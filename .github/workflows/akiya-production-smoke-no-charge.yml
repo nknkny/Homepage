@@ -1,0 +1,61 @@
+name: Akiya production smoke (no charge)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/akiya-production-smoke-no-charge.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      API: https://fpgtwgtoqtokpitzlbie.supabase.co/functions/v1/akiya-pocket-api
+      PAY: https://fpgtwgtoqtokpitzlbie.supabase.co/functions/v1/akiya-pocket-payment-api
+      WEBHOOK: https://fpgtwgtoqtokpitzlbie.supabase.co/functions/v1/akiya-pocket-stripe-webhook
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Non-mutating smoke checks
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          status() {
+            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$1" -f context=akiya/no-charge-production-smoke -f description="$2" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+          }
+          status pending 'Read-only health and rejection checks'
+          trap 'status failure "One or more smoke checks failed"' ERR
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          get() { curl -fsS --max-time 20 --retry 1 -H "Origin: $ORIGIN" "$1" -o "$body"; }
+          post() { curl -sS --max-time 20 -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -X POST --data "$2" -o "$body" -w '%{http_code}' "$1"; }
+          get "$ORIGIN/DEPLOYMENT.json"
+          jq -e --arg o "$ORIGIN" '.canonicalOrigin==$o and .sourceSha=="fb748052e26167a994dce86851171910c71bb243"' "$body" >/dev/null
+          for page in request.html checkout.html payment-success.html; do
+            get "$ORIGIN/$page"
+            test -s "$body"
+          done
+          get "$API"
+          jq -e '.ok==true and .ready==true and .emailSending==false' "$body" >/dev/null
+          get "$PAY"
+          jq -e '.ok==true and .ready==true and .amountJpy==3480 and .paymentLinkReady==true' "$body" >/dev/null
+          for action in get_guest_request start_guest_payment verify_guest_payment; do
+            payload=$(jq -nc --arg a "$action" '{action:$a,requestId:"AKR-QA-NONEXISTENT-20261129",guestToken:"invalid-smoke-test",finalConsent:"yes"}')
+            code=$(post "$API" "$payload")
+            test "$code" = 404
+            jq -e '.ok==false and .code=="REQUEST_NOT_FOUND"' "$body" >/dev/null
+          done
+          code=$(post "$API" '{"action":"register_member"}')
+          test "$code" = 410
+          jq -e '.ok==false and .code=="MEMBERSHIP_DISABLED"' "$body" >/dev/null
+          code=$(post "$WEBHOOK" '{}')
+          test "$code" = 400
+          jq -e '.ok==false and .error=="INVALID_STRIPE_SIGNATURE"' "$body" >/dev/null
+          code=$(curl -sS --max-time 20 -H 'Content-Type: application/json' -H 'stripe-signature: t=1,v1=invalid' -X POST --data '{}' -o "$body" -w '%{http_code}' "$WEBHOOK")
+          test "$code" = 400
+          jq -e '.ok==false and .error=="INVALID_STRIPE_SIGNATURE"' "$body" >/dev/null
+          status success 'Health and rejection checks passed; no charge or order'
