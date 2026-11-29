@@ -6,6 +6,7 @@ on:
     paths:
       - 'akiya-pocket/**'
       - 'scripts/build-akiya-cloudflare-pages.mjs'
+      - 'scripts/test-akiya-returning-customer.cjs'
       - '.github/workflows/akiya-cloudflare-stage1-v4.yml'
   workflow_dispatch:
   issue_comment:
