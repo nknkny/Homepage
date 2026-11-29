@@ -32,7 +32,7 @@ jobs:
           trap 'echo "SMOKE_FAILED stage=$stage line=$LINENO"; status failure "Smoke failed at $stage"' ERR
           body=$(mktemp)
           trap 'rm -f "$body"' EXIT
-          get() { curl -fsS --max-time 20 --retry 1 -H "Origin: $ORIGIN" "$1" -o "$body"; }
+          get() { curl -fsSL --max-redirs 5 --max-time 20 --retry 1 -H "Origin: $ORIGIN" "$1" -o "$body"; }
           post() { curl -sS --max-time 20 -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -X POST --data "$2" -o "$body" -w '%{http_code}' "$1"; }
           stage=deployment_marker
           get "$ORIGIN/DEPLOYMENT.json"
