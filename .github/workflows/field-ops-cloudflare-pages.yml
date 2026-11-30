@@ -25,12 +25,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in index.html site.css app.js 404.html privacy.html terms.html sample-report.html sample-report.pdf favicon.svg apple-touch-icon.png og-image.png site.webmanifest robots.txt sitemap.xml _headers; do test -s "field-ops/$f"; done
+          for f in index.html prime.html site.css app.js 404.html privacy.html terms.html sample-report.html sample-report.pdf favicon.svg apple-touch-icon.png og-image.png site.webmanifest robots.txt sitemap.xml _headers; do test -s "field-ops/$f"; done
           test -s field-ops-legacy/_redirects
           node --check field-ops/app.js
           grep -Fq '現場ポート' field-ops/index.html
           grep -Fq 'genbaport@gmail.com' field-ops/index.html
           grep -Fq '9,000円〜（税別）' field-ops/index.html
+          grep -Fq '初回5,500円（税込）' field-ops/index.html
+          grep -Fq 'href="/prime.html"' field-ops/index.html
+          grep -Fq '5,500円（税込）' field-ops/prime.html
+          grep -Fq 'genbaport@gmail.com' field-ops/prime.html
           grep -Fq '青森市内の追加交通費なし' field-ops/index.html
           grep -Fq '月末締め翌月末払い' field-ops/index.html
           grep -Fq '振込手数料は発注者様' field-ops/index.html
@@ -48,7 +52,7 @@ jobs:
           from pathlib import Path
           import json,re,xml.etree.ElementTree as ET
           root=Path('field-ops')
-          pages=['index.html','404.html','privacy.html','terms.html','sample-report.html']
+          pages=['index.html','prime.html','404.html','privacy.html','terms.html','sample-report.html']
           class P(HTMLParser):
               def __init__(self): super().__init__(); self.h1=0; self.ids=set(); self.hrefs=[]
               def handle_starttag(self,t,a):
@@ -85,3 +89,18 @@ jobs:
           grep -Eiq '^x-frame-options:[[:space:]]*DENY' /tmp/hn
           grep -Eiq '^content-security-policy:' /tmp/hn
           echo 'GENBAPORT_PUBLIC_AVAILABILITY=PASS'
+      - name: Verify exact initial-order production files (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin='https://genbaport.pages.dev'
+          mismatch=0
+          for p in index.html prime.html terms.html app.js sitemap.xml; do
+            if curl -fsSL --retry 1 --max-time 20 "$origin/$p?v=$GITHUB_RUN_ID" -o "/tmp/genba-$p"; then
+              if cmp -s "field-ops/$p" "/tmp/genba-$p"; then echo "GENBAPORT_EXACT_FILE_PASS=$p"; else echo "GENBAPORT_EXACT_FILE_MISMATCH=$p"; mismatch=1; fi
+            else
+              echo "GENBAPORT_EXACT_FILE_UNAVAILABLE=$p"; mismatch=1
+            fi
+          done
+          if [ "$mismatch" != 0 ]; then echo 'GENBAPORT_EXACT_INITIAL_ORDER_PRODUCTION=HOLD'; exit 1; fi
+          echo 'GENBAPORT_EXACT_INITIAL_ORDER_PRODUCTION=PASS'
