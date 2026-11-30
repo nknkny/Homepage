@@ -1,0 +1,79 @@
+name: GENBA production direct-mail browser verification
+on:
+  push:
+    branches: [genba-mail-only-release-20261130]
+    paths: ['.github/workflows/genba-production-mail-check.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Production browser; no email or form submission
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          npm install --no-save --no-audit --no-fund playwright-core@1.56.1
+          node <<'JS'
+          const {chromium}=require('playwright-core'),assert=require('assert');
+          (async()=>{
+            const browser=await chromium.launch({channel:'chrome',headless:true});
+            try{
+              const origin='https://genbaport.pages.dev';
+              const page=await browser.newPage();
+              let blocked=0;
+              await page.route('**/*',route=>{
+                const req=route.request(),u=new URL(req.url());
+                if(u.origin===origin&&req.method()==='GET')return route.continue();
+                blocked++;return route.abort();
+              });
+              for(const width of [320,360,390,600,768,920,1024,1280]){
+                await page.setViewportSize({width,height:900});
+                for(const p of ['/','/prime.html']){
+                  const r=await page.goto(origin+p,{waitUntil:'networkidle'});
+                  assert(r.ok());
+                  const w=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,view:innerWidth}));
+                  assert(w.doc<=w.view+1,JSON.stringify({p,width,w}));
+                  assert((await page.locator('body').innerText()).includes('5,500円'));
+                  console.log('LIVE_LAYOUT_PASS',p,width);
+                }
+              }
+              const href=await page.locator('a[href^="mailto:"]').first().getAttribute('href');
+              const target=new URL(href);
+              assert(target.protocol==='mailto:'&&target.pathname==='genbaport@gmail.com');
+              assert(target.searchParams.get('body').includes('対象場所'));
+              console.log('LIVE_PRIME_MAILTO_PASS');
+              await page.goto(origin+'/#contact');
+              const f=page.locator('#inquiry-form');
+              await f.locator('button[type="submit"]').click();
+              assert(await page.locator('#inquiry-preview').isHidden());
+              await f.locator('#company').fill('内部試験');
+              await f.locator('#name').fill('テスト');
+              await f.locator('#email').fill('genbaport@gmail.com');
+              await f.locator('#details').fill('内部試験・送信なし');
+              await f.locator('button[type="submit"]').click();
+              assert(await page.locator('#inquiry-preview').isHidden());
+              await f.locator('[name="privacy_consent"]').check();
+              await f.locator('#form-sites').fill('101');
+              await f.locator('button[type="submit"]').click();
+              assert(await page.locator('#inquiry-preview').isHidden());
+              console.log('LIVE_VALIDATION_PASS');
+              await f.locator('#form-sites').fill('1');
+              await f.locator('#copy-inquiry').click();
+              await page.waitForFunction(()=>document.querySelector('#form-status').textContent.includes('まだ送信されていません'));
+              assert((await page.locator('#inquiry-copy-text').inputValue()).includes('内部試験・送信なし'));
+              console.log('LIVE_COPY_PASS');
+              await f.locator('button[type="submit"]').click();
+              assert((await page.locator('#form-status').innerText()).includes('まだ送信されていません'));
+              console.log('LIVE_DRAFT_PASS');
+              await f.locator('#details').fill('長'.repeat(2500));
+              await f.locator('button[type="submit"]').click();
+              assert((await page.locator('#form-status').innerText()).includes('内容が長いため'));
+              console.log('LIVE_LONG_FALLBACK_PASS');
+              assert(blocked===0,'unexpected network request '+blocked);
+              console.log('LIVE_NO_POST_PASS');
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
