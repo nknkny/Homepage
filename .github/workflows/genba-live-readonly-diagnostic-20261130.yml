@@ -1,0 +1,72 @@
+name: GENBA no-POST live diagnosis and responsive correction proof
+on:
+  push:
+    branches: [genba-live-form-test-20261130]
+    paths: ['.github/workflows/genba-live-readonly-diagnostic-20261130.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read-only form preflight and responsive trial
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'GENBA_PREFLIGHT_BEGIN (OPTIONS only)'
+          curl -sS --max-time 15 -o /dev/null -D /tmp/preflight.h -X OPTIONS -H 'Origin: https://genbaport.pages.dev' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: content-type' 'https://formsubmit.co/ajax/genbaport@gmail.com' || true
+          grep -Ei '^HTTP/|^access-control-allow-(origin|methods|headers):' /tmp/preflight.h || true
+          cd "$RUNNER_TEMP"
+          npm install --no-save --no-audit --no-fund playwright-core@1.56.1
+          node <<'JS'
+          const {chromium}=require('playwright-core');
+          (async()=>{
+            const browser=await chromium.launch({channel:'chrome',headless:true});
+            try{
+              const origin='https://genbaport.pages.dev';
+              const patch='\n@media(max-width:920px){.console:after{right:0}.hero-grid>*,.price-grid>*,.evidence>*,.faq-grid>*,.contact-grid>*{min-width:0}.contact-links a{overflow-wrap:anywhere}}';
+              const page=await browser.newPage();
+              let attempted=0;
+              await page.route('**/*', async route=>{
+                const u=new URL(route.request().url());
+                if(u.origin===origin && route.request().method()==='GET'){
+                  if(u.pathname==='/site.css'){
+                    const res=await route.fetch();
+                    return route.fulfill({response:res,body:(await res.text())+patch});
+                  }
+                  return route.continue();
+                }
+                if(u.origin==='https://formsubmit.co'&&u.pathname==='/ajax/genbaport@gmail.com'&&route.request().method()==='POST'){
+                  attempted++;
+                  return route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':origin,'Content-Type':'application/json'},body:JSON.stringify({success:true})});
+                }
+                return route.abort();
+              });
+              let issues=0;
+              for(const width of [320,360,390,600,768,920,1024,1280]){
+                await page.setViewportSize({width,height:900});
+                for(const path of ['/','/prime.html']){
+                  await page.goto(origin+path,{waitUntil:'networkidle'});
+                  const w=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,view:innerWidth}));
+                  if(w.doc>w.view+1)issues++;
+                  console.log('GENBA_PATCHED_LAYOUT',path,width,JSON.stringify(w));
+                }
+              }
+              await page.goto(origin+'/#contact',{waitUntil:'networkidle'});
+              const form=page.locator('#inquiry-form');
+              await form.locator('#company').fill('内部試験（送信遮断）');
+              await form.locator('#name').fill('内部試験');
+              await form.locator('#email').fill('genbaport@gmail.com');
+              await form.locator('#details').fill('通信遮断・UI確認のみ');
+              await form.locator('[name="privacy_consent"]').check();
+              await form.locator('button[type="submit"]').click();
+              await page.waitForFunction(()=>!document.querySelector('#inquiry-form button[type="submit"]').disabled);
+              const status=await page.locator('#form-status').innerText();
+              console.log('GENBA_MOCK_ONLY_POST_COUNT',attempted,'UI',status);
+              console.log('GENBA_PATCHED_LAYOUT_ISSUES',issues);
+              if(issues||attempted!==1||!status.includes('受付を返しました'))process.exitCode=1;
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e.message);process.exit(1)});
+          JS
