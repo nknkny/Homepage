@@ -95,7 +95,7 @@ jobs:
           set -euo pipefail
           origin='https://genbaport.pages.dev'
           mismatch=0
-          for p in index.html prime.html terms.html app.js sitemap.xml; do
+          for p in index.html prime.html terms.html app.js sitemap.xml site.css privacy.html; do
             if curl -fsSL --retry 1 --max-time 20 "$origin/$p?v=$GITHUB_RUN_ID" -o "/tmp/genba-$p"; then
               if cmp -s "field-ops/$p" "/tmp/genba-$p"; then echo "GENBAPORT_EXACT_FILE_PASS=$p"; else echo "GENBAPORT_EXACT_FILE_MISMATCH=$p"; mismatch=1; fi
             else
@@ -103,4 +103,7 @@ jobs:
             fi
           done
           if [ "$mismatch" != 0 ]; then echo 'GENBAPORT_EXACT_INITIAL_ORDER_PRODUCTION=HOLD'; exit 1; fi
+          curl -fsSL --max-time 20 -D /tmp/genba-v3-header -o /dev/null "$origin/?v=$GITHUB_RUN_ID"
+          grep -Eiq "^content-security-policy:.*form-action 'none'" /tmp/genba-v3-header
+          echo 'GENBAPORT_DIRECT_MAIL_CSP=PASS'
           echo 'GENBAPORT_EXACT_INITIAL_ORDER_PRODUCTION=PASS'
