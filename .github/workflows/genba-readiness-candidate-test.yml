@@ -1,0 +1,91 @@
+name: GENBA readiness candidate test (no external submission)
+on:
+  push:
+    branches: [genba-readiness-fix-20261130]
+    paths: ['.github/workflows/genba-readiness-candidate-test.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Local static browser tests and mocked inquiry
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check field-ops/app.js
+          export GENBA_ROOT="$PWD/field-ops"
+          cd "$RUNNER_TEMP"
+          npm install --no-save --no-audit --no-fund playwright-core@1.56.1
+          node <<'JS'
+          const {chromium}=require('playwright-core'),http=require('http'),fs=require('fs'),path=require('path'),assert=require('assert');
+          const root=process.env.GENBA_ROOT;
+          const csp=fs.readFileSync(path.join(root,'_headers'),'utf8').match(/Content-Security-Policy: (.+)/)[1];
+          const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.png':'image/png','.svg':'image/svg+xml'};
+          const server=http.createServer((req,res)=>{
+            const p=new URL(req.url,'http://localhost').pathname;
+            const file=path.join(root,p==='/'?'index.html':p);
+            if(!file.startsWith(root+'/')||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end();}
+            res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Content-Security-Policy':csp.replace('upgrade-insecure-requests','')});res.end(fs.readFileSync(file));
+          });
+          (async()=>{
+            await new Promise(r=>server.listen(0,'127.0.0.1',r));
+            const origin='http://127.0.0.1:'+server.address().port;
+            const browser=await chromium.launch({channel:'chrome',headless:true});
+            try{
+              const page=await browser.newPage();
+              let scenario='success',posts=0;
+              await page.route('**/*',async route=>{
+                const req=route.request(),u=new URL(req.url());
+                if(u.origin===origin&&req.method()==='GET')return route.continue();
+                if(u.origin==='https://formsubmit.co'&&u.pathname==='/ajax/genbaport@gmail.com'&&req.method()==='POST'){
+                  posts++;
+                  if(scenario==='network')return route.abort();
+                  return route.fulfill({status:scenario==='http'?503:200,headers:{'Access-Control-Allow-Origin':origin,'Content-Type':'application/json'},body:scenario==='json'?'not-json':JSON.stringify(scenario==='activate'?{success:true,message:'Activate your form'}:scenario==='false'?{success:'false'}:{success:true})});
+                }
+                return route.abort();
+              });
+              for(const width of [320,360,390,600,768,920,1024,1280]){
+                await page.setViewportSize({width,height:900});
+                for(const p of ['/','/prime.html']){
+                  await page.goto(origin+p);
+                  const w=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,view:innerWidth}));
+                  assert(w.doc<=w.view+1,JSON.stringify({p,width,w}));
+                  assert((await page.locator('body').innerText()).includes('5,500円'));
+                  console.log('LAYOUT_PASS',p,width);
+                }
+              }
+              const href=await page.locator('a[href^="mailto:"]').first().getAttribute('href');
+              assert(href.startsWith('mailto:genbaport@gmail.com?'));
+              await page.goto(origin+'/#contact');
+              const fill=async()=>{
+                const f=page.locator('#inquiry-form');
+                await f.locator('#company').fill('内部試験');
+                await f.locator('#name').fill('テスト');
+                await f.locator('#email').fill('genbaport@gmail.com');
+                await f.locator('#details').fill('内部試験・外部送信なし');
+                await f.locator('[name="privacy_consent"]').check();
+                return f;
+              };
+              for(scenario of ['success','false','activate','http','json','network']){
+                const f=await fill(),n=posts;
+                await f.locator('button[type="submit"]').click();
+                await page.waitForFunction(()=>!document.querySelector('#inquiry-form button[type="submit"]').disabled);
+                const status=await page.locator('#form-status').innerText();
+                assert(posts===n+1,'mock post count');
+                assert(status.includes(scenario==='success'?'受付を返しました':'受付を確認できませんでした'),scenario+':'+status);
+                assert(await f.locator('#company').inputValue()===(scenario==='success'?'':'内部試験'));
+                console.log('FORM_MOCK_PASS',scenario);
+              }
+              const f=await fill();
+              const before=posts;
+              await f.locator('#email-inquiry').click();
+              assert((await page.locator('#form-status').innerText()).includes('まだ送信されていません'));
+              assert(posts===before,'mail draft must not POST');
+              console.log('MAIL_DRAFT_PASS');
+              console.log('ALL_PASS: no real outbound POST');
+            }finally{await browser.close();server.close()}
+          })().catch(e=>{console.error(e);server.close();process.exit(1)});
+          JS
