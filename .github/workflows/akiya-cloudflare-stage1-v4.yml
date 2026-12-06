@@ -390,7 +390,7 @@ jobs:
           npx --yes wrangler@4.119.0 whoami >/dev/null
           echo 'CLOUDFLARE_AUTH=PASS_REAUTHORIZED'
 
-      - name: Stage 1 V2 landing gate and rollback target
+      - name: V2 all customer pages gate and rollback target
         id: v2_stage
         shell: bash
         env:
@@ -425,7 +425,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes wrangler@4.119.0 pages deploy dist --project-name "$PROJECT" --branch main --commit-hash "$GITHUB_SHA" --commit-message 'Akiya Pocket V2 stage1 verified landing experiment'
+          npx --yes wrangler@4.119.0 pages deploy dist --project-name "$PROJECT" --branch main --commit-hash "$GITHUB_SHA" --commit-message 'Akiya Pocket V2 all customer pages'
 
       - name: Persist refreshed broker OAuth credential
         if: steps.credentials.outputs.mode == 'broker-oauth' && steps.pages_deploy.outcome == 'success'
@@ -456,7 +456,7 @@ jobs:
           for attempt in $(seq 1 18); do
             marker="$RUNNER_TEMP/deployment-$attempt.json"
             if curl -fsSL --max-time 20 "$ORIGIN/DEPLOYMENT.json?v=$GITHUB_RUN_ID-$attempt" -o "$marker" \
-              && jq -e --arg o "$ORIGIN" --arg s "$SOURCE_SHA" '.canonicalOrigin==$o and .build=="2026-08-31-acquisition-r3" and .sourceSha==$s and .designRevision=="2026-12-06-v2-stage1"' "$marker" >/dev/null; then
+              && jq -e --arg o "$ORIGIN" --arg s "$SOURCE_SHA" '.canonicalOrigin==$o and .build=="2026-08-31-acquisition-r3" and .sourceSha==$s and .designRevision=="2026-12-06-v2-all-pages"' "$marker" >/dev/null; then
               matched=1; break
             fi
             if [ "$MODE" = 'verify-only' ]; then break; fi
