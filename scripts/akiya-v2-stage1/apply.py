@@ -101,7 +101,7 @@ def transform(n,html):
     hm=re.search(r"<header\b[^>]*class=[\"']site-header[\"'][^>]*>[\s\S]*?</header>",out,re.I)
     if hm:
         original=hm.group(0);i=inspect(original)
-        assert not i.forms and not i.ids and not i.fields, "REFUSE functional header "+n
+        functional=bool(i.forms or i.ids or i.fields)
         extra=[]
         for link in re.findall(r"<a\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>[\s\S]*?</a>",original,re.I):
             if re.search(r"(?:member|account-recovery|profile|delete-account|reset-password|payment-success)\.html",link) and n not in ("request.html","service.html","report-sample.html"):
@@ -111,6 +111,10 @@ def transform(n,html):
             nav='<nav class="legacy-nav-extra" aria-label="アカウント関連">'+''.join('<a class="btn" href="'+rel+'">'+('アカウント情報' if 'profile' in rel else 'ご利用情報')+'</a>' for rel in sorted(set(extra)))+'</nav>'
         h=header
         h=h.replace('href="'+n+'"','href="'+n+'" aria-current="page"')
+        if functional:
+            # Retain real legacy account controls and their exact IDs, names, handlers and links.
+            inner=re.sub(r"^<header\b[^>]*>|</header>$","",original,flags=re.I)
+            nav='<div class="legacy-functional-header">'+inner+'</div>'
         out=out[:hm.start()]+h+nav+out[hm.end():]
     elif n not in ("embedded-payment-preview.html","embedded-payment-preview-v2.html"):
         out=re.sub(r"<body\b[^>]*>",lambda m:m.group(0)+header,out,count=1,flags=re.I)
@@ -118,9 +122,9 @@ def transform(n,html):
     fm=re.search(r"<footer\b[\s\S]*?</footer>",out,re.I)
     if fm:
         original=fm.group(0);i=inspect(original)
-        assert not i.forms and not i.ids and not i.fields, "REFUSE functional footer "+n
+        functional_footer=bool(i.forms or i.ids or i.fields)
         legal=''
-        if n in ("checkout.html","payment-success.html"):
+        if functional_footer or n in ("checkout.html","payment-success.html","member.html","profile.html","checklist.html","member-survey.html"):
             inner=re.sub(r"^<footer\b[^>]*>|</footer>$","",original,flags=re.I)
             legal='<div class="legacy-legal-footer">'+inner+'</div>'
         out=out[:fm.start()]+legal+footer+out[fm.end():]
