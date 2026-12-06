@@ -1,0 +1,465 @@
+/* Editorial layouts for the independent detail pages. */
+.detail-body {
+  max-width: 760px;
+}
+
+.detail-body > :first-child,
+.detail-section > :first-child,
+.faq-answer > :first-child,
+.report-observations > :first-child,
+.legal-document > :first-child {
+  margin-block-start: 0;
+}
+
+.detail-intro {
+  margin-block: 0 26px;
+  max-width: 46em;
+  font-size: 1.125rem;
+}
+
+.detail-section + .detail-section,
+.detail-intro + .detail-section {
+  margin-block-start: clamp(36px, 5vw, 70px);
+}
+
+.detail-section p + p,
+.detail-section .detail-data + p:not(.detail-note) {
+  margin-top: 14px;
+}
+
+.detail-section h2,
+.legal-content h2 {
+  margin-block: 0 16px;
+}
+
+.detail-data {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+
+.detail-data > div {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 25%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 20px;
+  padding-block: 15px;
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-data dt {
+  font-weight: 600;
+}
+
+.detail-data dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.service-data {
+  border-top: 2px solid var(--accent);
+}
+
+.service-data > div:first-child {
+  padding-block: 17px;
+}
+
+.service-region-link {
+  display: inline-block;
+  margin-inline-start: 12px;
+  font-size: 0.9375rem;
+}
+
+.service-unit {
+  display: inline-block;
+  font-size: 0.9375rem;
+}
+
+.service-price {
+  display: inline-block;
+  margin-inline-start: 4px;
+  font-size: 2rem;
+  line-height: 1.2;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-note {
+  margin-block: 12px 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+.detail-list {
+  margin: 0;
+  padding-inline-start: 1.3em;
+}
+
+.detail-list li + li {
+  margin-top: 7px;
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: clamp(32px, 5vw, 56px);
+}
+
+.detail-link-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-top: 28px;
+}
+
+.detail-link-list > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.contact-data dt {
+  align-self: center;
+}
+
+.contact-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.contact-data dd {
+  font-weight: 600;
+}
+
+.contact-data .contact-number {
+  font-size: clamp(1.25rem, 3vw, 1.625rem);
+}
+
+.legal-source {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.legal-edition {
+  margin-bottom: 20px;
+}
+
+.legal-document {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.commercial-document {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.legal-document h2 {
+  margin-top: 36px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+  font-size: clamp(1.125rem, 2vw, 1.375rem);
+}
+
+.legal-document h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.legal-document p + p {
+  margin-top: 12px;
+}
+
+.legal-document :is(ol, ul) {
+  margin-block: 12px;
+  padding-inline-start: 1.55em;
+}
+
+.legal-document li + li {
+  margin-top: 5px;
+}
+
+.commercial-data > div {
+  grid-template-columns: minmax(0, 29%) minmax(0, 1fr);
+}
+
+.flow-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block: 1px solid var(--line);
+}
+
+.flow-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  gap: 14px 12px;
+  padding: 24px clamp(16px, 2.3vw, 32px) 28px;
+}
+
+.flow-step + .flow-step {
+  border-inline-start: 1px solid var(--line);
+}
+
+.flow-step + .flow-step::before {
+  position: absolute;
+  top: 44px;
+  left: -5px;
+  width: 8px;
+  height: 8px;
+  border-top: 1px solid var(--accent);
+  border-right: 1px solid var(--accent);
+  background: var(--paper);
+  transform: rotate(45deg);
+  content: "";
+}
+
+.flow-number {
+  color: var(--accent);
+  font-size: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-icon {
+  width: 44px;
+  height: 44px;
+  color: var(--accent);
+}
+
+.flow-copy {
+  grid-column: 1 / -1;
+}
+
+.flow-copy h2 {
+  margin: 0 0 8px;
+  font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
+  line-height: 1.45;
+}
+
+.flow-copy p {
+  margin: 0;
+}
+
+.faq-list {
+  border-top: 1px solid var(--line);
+}
+
+.faq-list details {
+  border-bottom: 1px solid var(--line);
+}
+
+.faq-list summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 18px;
+  min-height: 50px;
+  padding: 13px 4px 13px 0;
+  font-weight: 600;
+  line-height: 1.55;
+  cursor: pointer;
+  list-style: none;
+}
+
+.faq-list summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-icon {
+  position: relative;
+  justify-self: center;
+  width: 12px;
+  height: 12px;
+  color: var(--accent);
+}
+
+.faq-icon::before,
+.faq-icon::after {
+  position: absolute;
+  inset: 5px 0 auto;
+  border-top: 2px solid currentColor;
+  content: "";
+}
+
+.faq-icon::after {
+  transform: rotate(90deg);
+}
+
+.faq-list details[open] .faq-icon::after {
+  display: none;
+}
+
+.faq-answer {
+  max-width: 42em;
+  padding: 0 24px 17px 0;
+}
+
+.faq-answer p {
+  margin-bottom: 0;
+}
+
+.report-wrap {
+  max-width: 850px;
+}
+
+.report-page {
+  padding: clamp(18px, 3.8vw, 48px);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  background: var(--paper);
+}
+
+.report-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.report-brand,
+.report-heading h2,
+.report-label {
+  margin: 0;
+}
+
+.report-brand {
+  color: var(--accent);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.report-label {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.report-data {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 14px 0 24px;
+}
+
+.report-data > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  font-size: 0.9375rem;
+}
+
+.report-data dt {
+  font-weight: 600;
+}
+
+.report-data dd {
+  margin: 0;
+}
+
+.report-photos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 18px;
+}
+
+.report-photos figure {
+  min-width: 0;
+  margin: 0;
+}
+
+.report-photos img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  background: var(--subtle);
+  object-fit: cover;
+}
+
+.report-photos .media-frame {
+  display: block;
+  aspect-ratio: 3 / 2;
+}
+
+.report-photos figcaption {
+  padding-top: 5px;
+  font-size: 0.875rem;
+}
+
+.report-observations {
+  margin-top: 27px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.report-observations h3,
+.report-observations p {
+  margin: 0;
+}
+
+.report-observations h3 {
+  margin-bottom: 5px;
+}
+
+@media (max-width: 820px) {
+  .flow-list {
+    grid-template-columns: 1fr;
+  }
+
+  .flow-step {
+    grid-template-columns: minmax(24px, auto) 44px minmax(0, 1fr);
+    gap: 12px;
+    padding: 18px 0;
+  }
+
+  .flow-step + .flow-step {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .flow-step + .flow-step::before {
+    top: -5px;
+    left: 48px;
+    transform: rotate(135deg);
+  }
+
+  .flow-copy {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .detail-intro {
+    font-size: 1rem;
+  }
+
+  .detail-data > div {
+    grid-template-columns: minmax(5.5rem, 34%) minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+
+  .commercial-data > div,
+  .service-data > div {
+    grid-template-columns: 1fr;
+  }
+
+  .service-price {
+    font-size: 1.875rem;
+  }
+
+  .report-photos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
