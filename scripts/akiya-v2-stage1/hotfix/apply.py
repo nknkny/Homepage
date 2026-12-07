@@ -28,7 +28,7 @@ old_analytics=re.compile(r'(?<=src=")assets/site(?:-[0-9a-f]{12}|-acceptance-r1)
 old_request=re.compile(r'(?<=src=")assets/pages/guest-request(?:-acceptance-r1)?\.js(?:\?[^"]*)?(?=")')
 old_result=re.compile(r'(?<=src=")assets/pages/guest-payment-success(?:-acceptance-r1)?\.js(?:\?[^"]*)?(?=")')
 old_compat=re.compile(r'(?<=href=")assets/v2-stage1/compat(?:-acceptance-r1)?\.css(?:\?[^"]*)?(?=")')
-legacy_inline=re.compile(r'<script>\s*\(function\(\)\{\s*document\.addEventListener\(\x27DOMContentLoaded\x27,function\(\)\{\s*document\.querySelectorAll\(\x27\[data-akiya-intent="request"\]\x27\)\.forEach\(function\(a\)\{\s*a\.addEventListener\(\x27click\x27,function\(\)\{\s*if\(window\.AkiyaAnalytics\)\{AkiyaAnalytics\.publicTrack\(\x27request_cta_click\x27,\{contentCategory:\x27conversion\x27,contentId:\x27one_time_check\x27,actionLabel:\(a\.textContent\|\|\x27\x27\)\.trim\(\),value:\x273480\x27,audienceJob:\x27one_time_check\x27\}\);\}\s*\},\{passive:true\}\);\s*\}\);\s*\}\);\s*\}\)\(\);\s*</script>')
+legacy_inline=re.compile(r'<script>\s*\(function\(\)\{\s*document\.addEventListener\(\x27DOMContentLoaded\x27,function\(\)\{\s*document\.querySelectorAll\(\x27\[data-akiya-intent="request"\]\x27\)\.forEach\(function\(a\)\{\s*a\.addEventListener\(\x27click\x27,function\(\)\{\s*if\(window\.AkiyaAnalytics\)\{AkiyaAnalytics\.publicTrack\(\x27request_cta_click\x27,\{contentCategory:\x27conversion\x27,contentId:\x27(?:one_time_check|brand_about)\x27,actionLabel:\(a\.textContent\|\|\x27\x27\)\.trim\(\),value:\x273480\x27,audienceJob:\x27one_time_check\x27\}\);\}\s*\},\{passive:true\}\);\s*\}\);\s*\}\);\s*\}\)\(\);\s*</script>')
 counts={"analytics":0,"request":0,"result":0,"compat":0,"inline":0}
 for p in pages:
     original=p.read_text()

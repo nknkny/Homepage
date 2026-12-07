@@ -390,7 +390,7 @@ jobs:
           npx --yes wrangler@4.119.0 whoami >/dev/null
           echo 'CLOUDFLARE_AUTH=PASS_REAUTHORIZED'
 
-      - name: V2 all customer pages and legacy control preservation gate
+      - name: V2 all customer pages and unified CTA handler gate
         id: v2_stage
         shell: bash
         env:
