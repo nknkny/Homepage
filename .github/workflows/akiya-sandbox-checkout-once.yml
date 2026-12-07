@@ -32,6 +32,24 @@ jobs:
               const page=await browser.newPage({locale:'en-US'});
               page.setDefaultTimeout(18000);
               let returned=false;
+              const networkFailures=new Set(), httpErrors=new Set();
+              const safeHost=u=>{try{return new URL(u).hostname}catch{return 'unknown'}};
+              page.on('requestfailed',r=>networkFailures.add(safeHost(r.url())+' '+String(r.failure()?.errorText||'failed').slice(0,80)));
+              page.on('response',r=>{if(r.status()>=400)httpErrors.add(safeHost(r.url())+' HTTP '+r.status())});
+              const snapshot=async(label)=>{
+                const state=await page.evaluate(()=>{
+                  const isVisible=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);
+                  const fieldErrors=[...document.querySelectorAll('input:invalid,select:invalid,[aria-invalid=true]')].filter(isVisible).map(e=>({name:e.name||e.id||'field',message:e.validationMessage||'invalid'}));
+                  const notices=[...document.querySelectorAll('[role=alert],[aria-live=assertive]')].filter(isVisible).map(e=>(e.innerText||'').trim()).filter(Boolean);
+                  const challenges=[...document.querySelectorAll('iframe')].filter(isVisible).some(e=>/captcha|challenge|authentication|3d.secure/i.test((e.title||'')+' '+(e.getAttribute('src')||'')));
+                  const challengeText=/verify (that )?you are human|complete the security check|認証を完了|ロボットではない/i.test(document.body.innerText);
+                  const button=[...document.querySelectorAll('button[type=submit]')].filter(isVisible).at(-1);
+                  return {fieldErrors,notices,challenges,challengeText,submitDisabled:!!button?.disabled};
+                }).catch(()=>({navigation:true}));
+                const redact=t=>String(t).replace(/https?:\/\/\S+/g,'[URL]').replace(/\b\S+@\S+\b/g,'[EMAIL]').replace(/\b\d{6,}\b/g,'[NUMBER]').slice(0,250);
+                console.log('SANDBOX_DIAGNOSTIC '+JSON.stringify({label,host:safeHost(page.url()),fieldErrors:(state.fieldErrors||[]).map(e=>({name:redact(e.name),message:redact(e.message)})),notices:(state.notices||[]).map(redact),challenge:!!(state.challenges||state.challengeText),submitDisabled:state.submitDisabled,networkFailures:[...networkFailures].slice(0,20),httpErrors:[...httpErrors].slice(0,20)}));
+                return state;
+              };
               await page.route('https://akiya-pocket-aomori.pages.dev/**',async route=>{
                 returned=new URL(route.request().url()).pathname==='/payment-success.html';
                 await route.fulfill({status:200,contentType:'text/plain',body:'Isolated QA return; no production request'});
@@ -67,9 +85,19 @@ jobs:
               await submit.waitFor({state:'visible'});
               assert(/pay|支払/i.test(await submit.innerText()));
               console.log('SANDBOX_CARD_FORM_PASS');
+              const before=await snapshot('before_submit');
+              if(before.challenges||before.challengeText)throw Error('Security challenge requires human interaction; stop');
+              if(before.fieldErrors?.length)throw Error('Visible invalid fields before payment; stop');
               await submit.click();
-              await page.waitForURL(u=>u.hostname==='akiya-pocket-aomori.pages.dev'&&u.pathname==='/payment-success.html',{timeout:45000});
-              assert(returned);
+              const deadline=Date.now()+45000;
+              while(Date.now()<deadline&&!returned){
+                await page.waitForTimeout(1500);
+                if(returned)break;
+                const state=await snapshot('after_submit');
+                if(state.challenges||state.challengeText)throw Error('Security challenge requires human interaction; stop');
+                if(state.fieldErrors?.length)throw Error('Visible validation error after payment; stop');
+              }
+              assert(returned,'No isolated success return; inspect diagnostic evidence and Stripe state');
               console.log('SANDBOX_CHECKOUT_RETURN_PASS');
             } finally{await browser.close()}
           })().catch(e=>{console.error('SANDBOX_CHECKOUT_FAILED',e.name,String(e.message).split('\n')[0].replace(/https?:\/\/\S+/g,'[URL]'));process.exitCode=1});
