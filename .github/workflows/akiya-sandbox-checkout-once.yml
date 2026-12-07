@@ -1,14 +1,14 @@
 name: Akiya isolated sandbox checkout test
 on:
   push:
-    branches: [main]
+    branches: ['qa/akiya-sandbox-runner-20261207']
     paths: ['.github/workflows/akiya-sandbox-checkout-once.yml']
 permissions:
   contents: read
   statuses: write
 jobs:
   sandbox:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
       - name: Run one isolated test of Stripe-hosted sandbox checkout
@@ -26,7 +26,7 @@ jobs:
             const initial=new URL('https://buy.stripe.com/test_4gM9AUe8R0ul7QydPOcV200');
             assert.equal(initial.hostname,'buy.stripe.com');
             assert(initial.pathname.startsWith('/test_'));
-            initial.searchParams.set('client_reference_id','QA-SANDBOX-20261129-'+process.env.GITHUB_RUN_ID);
+            initial.searchParams.set('client_reference_id','QA-SANDBOX-20261207-'+process.env.GITHUB_RUN_ID);
             const browser=await chromium.launch({headless:true});
             try {
               const page=await browser.newPage({locale:'en-US'});
