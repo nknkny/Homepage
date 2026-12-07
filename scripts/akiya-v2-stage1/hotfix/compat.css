@@ -1,0 +1,95 @@
+/* V2 production compatibility: preserve the live form and checkout DOM, replace legacy warm theme. */
+body.v2-compat {
+  --navy:#185a91;--navy-deep:#124771;--blue:#185a91;--teal:#185a91;--accent:#185a91;--ink:#25313d;--muted:#53616d;--line:#dce2e7;--soft:#f3f5f7;--soft-blue:#eaf2f8;--white:#fff;--focus:#185a91;--shadow:none;--max:1200px;
+  background:#fff;color:#25313d;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",Meiryo,"Noto Sans CJK JP",sans-serif;font-size:16px;line-height:1.75;padding:0;
+}
+.v2-compat main, .v2-compat main * {font-family:inherit}
+.v2-compat .site-header {position:relative;top:auto;z-index:40;background:#fff;box-shadow:none;backdrop-filter:none;border-bottom:1px solid #dce2e7}
+.v2-compat .wordmark {color:#185a91}
+.v2-compat .wrap {width:min(1200px,100% - var(--gutter)*2);margin-inline:auto}
+.v2-compat .page-hero {background:#fff;border-bottom:1px solid #dce2e7;padding:clamp(24px,4vw,48px) 0 28px}
+.v2-compat .page-hero .wrap {max-width:1200px}
+.v2-compat .page-hero h1,.v2-compat .section h2,.v2-compat .panel h2,.v2-compat .card h3,.v2-compat h1,.v2-compat h2,.v2-compat h3 {color:#25313d;font-weight:700;letter-spacing:normal}
+.v2-compat .page-hero h1 {font-size:clamp(28px,3vw,40px);line-height:1.42;margin:0 0 14px}
+.v2-compat .page-hero p {color:#53616d;font-size:16px;max-width:850px}
+.v2-compat main p {margin-block:0 .8em}
+.v2-compat main h2,.v2-compat main h3 {margin-block:0 .65em}
+.v2-compat main p:last-child {margin-bottom:0}
+.v2-compat main .kicker,.v2-compat main .eyebrow,.v2-compat main .warm-kicker {color:#53616d;font-size:14px;letter-spacing:0;font-weight:600}
+.v2-compat main .section {padding:clamp(28px,4vw,54px) 0}
+.v2-compat main .section-soft {background:#f3f5f7}
+.v2-compat main .section-title {text-align:left;max-width:100%;margin:0 0 24px}
+.v2-compat main :is(.panel,.card,.proof-card,.service-price,.choice,.notice,.faq-item,details,.pill,.status-box,.trust-chip) {box-shadow:none;border-radius:4px}
+.v2-compat main :is(.panel,.card,.proof-card,.service-price,.choice) {background:#fff;border-color:#dce2e7}
+.v2-compat main :is(.panel,.card,.proof-card) {padding:clamp(16px,2.5vw,28px)}
+.v2-compat main .notice {background:#f3f5f7;color:#25313d;border:0;border-inline-start:3px solid #185a91;padding:12px 16px;border-radius:0}
+.v2-compat main .trust-strip,.v2-compat main .trust-chip {background:#fff}
+.v2-compat main .trust {background:#124771;color:#fff}
+.v2-compat main .hero {background:#f3f5f7}
+.v2-compat main .btn {min-height:49px;border-radius:4px;box-shadow:none;font-weight:700;border:1px solid #185a91;background:#fff;color:#185a91;font-size:16px;line-height:1.5;padding:9px 20px;transform:none}
+.v2-compat main :is(.btn-primary,.btn-teal,.warm-main-cta) {background:#185a91;color:#fff;border-color:#185a91}
+.v2-compat main :is(.btn-primary,.btn-teal,.warm-main-cta):hover {background:#124771;border-color:#124771;color:#fff}
+.v2-compat main .btn-ghost:hover {background:#eaf2f8;color:#124771}
+.v2-compat main .btn-danger {color:#a42424;border-color:#a42424;background:#fff}
+.v2-compat main :is(.btn,.button):disabled {background:#f3f5f7;color:#53616d;border-color:#778591;cursor:not-allowed}
+.v2-compat main :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {font:inherit;font-size:16px;min-width:0;max-width:100%;min-height:48px;background:#fff;border:1px solid #778591;border-radius:4px;color:#25313d;padding:9px 12px;box-shadow:none}
+.v2-compat main :is(input[type=checkbox],input[type=radio]) {accent-color:#185a91;flex:none}
+.v2-compat main .field label,.v2-compat main .field legend {color:#25313d;font-weight:600}
+.v2-compat main .required {color:#185a91;font-weight:700;font-size:13px}
+.v2-compat main .field {margin-bottom:19px}
+.v2-compat main .form-shell {max-width:704px}
+.v2-compat main .form-section {margin-bottom:36px}
+.v2-compat main .form-section h2 {font-size:clamp(22px,2.4vw,26px);border-bottom:1px solid #dce2e7;padding-bottom:11px;margin-bottom:20px}
+.v2-compat main :focus-visible {outline:3px solid #185a91;outline-offset:3px}
+.v2-compat main .small,.v2-compat main .muted {color:#53616d}
+.v2-compat main details > summary {cursor:pointer;color:#25313d;font-weight:600}
+.v2-compat main .status-box:empty {display:none}
+.v2-compat main .status-box {overflow-wrap:anywhere}
+.v2-compat main .history,.v2-compat main .overflow-auto {max-width:100%;overflow-x:auto}
+.v2-compat main .mobile-bar {position:static;display:none}
+.v2-compat main .report-page {padding:clamp(16px,3vw,38px)}
+.v2-compat .legacy-legal-footer {max-width:1200px;margin:0 auto;padding:12px var(--gutter);font-size:14px;color:#53616d;border-top:1px solid #dce2e7}
+.v2-compat .legacy-legal-footer a {color:#185a91}
+.v2-compat .legacy-nav-extra {display:flex;gap:10px;flex-wrap:wrap;padding:0 var(--gutter) 12px;max-width:1200px;margin:auto;font-size:14px}
+.v2-compat .legacy-nav-extra .btn {border-radius:4px;min-height:40px;background:#fff;color:#185a91;border:1px solid #185a91}
+.v2-compat .request-facts {display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 20px;margin:0 0 32px;padding:14px 18px;border-inline-start:3px solid #185a91;background:#f3f5f7}
+.v2-compat .request-facts strong {font-size:1.12em}
+body.v2-request main .page-hero {background:#fff}
+body.v2-request main .section-soft {background:#fff}
+body.v2-request .warm-form-layout {display:block;width:100%;min-width:0}
+body.v2-request #requestForm.panel {padding:0;border:0;background:#fff;box-shadow:none;max-width:704px}
+body.v2-request #requestForm .field-grid {grid-template-columns:minmax(0,1fr);gap:0}
+body.v2-request #requestForm .choice {border:0;padding:8px 0;margin-block:20px;background:#fff}
+body.v2-request #requestForm .warm-extra {border:0;border-block:1px solid #dce2e7;border-radius:0;margin-bottom:24px}
+body.v2-request #requestForm .warm-extra summary {min-height:48px;padding:10px 2px}
+body.v2-request #requestForm .warm-extra[open] {padding-bottom:12px}
+body.v2-request #requestForm .warm-request-save {margin:14px 0;color:#53616d;font-size:14px}
+body.v2-request #requestForm .warm-request-save small {display:block}
+body.v2-request #requestForm .warm-stored-banner {background:#f3f5f7;border:1px solid #dce2e7;padding:12px;margin-bottom:24px}
+body.v2-request #requestForm .warm-stored-banner button {min-height:44px;padding:7px 12px;border-radius:4px;background:#fff;border:1px solid #185a91;color:#185a91;margin-top:8px}
+body.v2-request #requestForm .form-actions {display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-start;margin-top:24px}
+body.v2-request #requestForm .form-actions .btn {width:auto}
+@media(max-width:660px){
+ .v2-compat .wrap{width:calc(100% - var(--gutter)*2)}
+ .v2-compat .site-header .header-inner{min-height:64px}
+ .v2-compat main .grid-2,.v2-compat main .grid-3,.v2-compat main .field-grid{grid-template-columns:minmax(0,1fr)}
+ .v2-compat main .page-hero h1{font-size:28px}
+ .v2-compat main .form-actions{display:flex;flex-wrap:wrap;gap:10px}
+ .v2-compat main .form-actions .btn{width:auto;max-width:100%}
+ .v2-compat main .form-actions .btn-primary{min-height:49px}
+}
+
+.v2-compat .legacy-functional-header{background:#f3f5f7;border-bottom:1px solid #dce2e7;color:#25313d}
+.v2-compat .legacy-functional-header .wrap.head{min-height:52px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-block:8px}
+.v2-compat .legacy-functional-header .brand{display:none}
+.v2-compat .legacy-functional-header .nav{display:flex;flex-wrap:wrap;margin-left:0;gap:16px}
+.v2-compat .legacy-functional-header .header-actions{display:flex;flex-wrap:wrap;margin-left:auto}
+.v2-compat .legacy-functional-header .btn{min-height:40px;padding:7px 12px;background:#fff;border:1px solid #185a91;color:#185a91;border-radius:4px;box-shadow:none}
+.v2-compat .legacy-functional-header .btn:hover{background:#eaf2f8}
+.v2-compat .legacy-legal-footer .wrap{width:100%}
+
+/* 2026-12-07 acceptance visual repairs */
+.v2-compat .site-header .mobile-menu {margin:0;padding:0;border:0;border-radius:0;background:transparent}
+.v2-compat .site-header .mobile-nav {top:100%}
+.v2-compat > .mobile-bar:has(> a[href="request.html"]:only-child) {display:none}
+@media(min-width:961px){.v2-compat main .area-entry-grid {grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}}
