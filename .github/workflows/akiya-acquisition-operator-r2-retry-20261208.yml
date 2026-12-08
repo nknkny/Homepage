@@ -1,0 +1,195 @@
+name: Akiya Acquisition Operator R2 Retry 20261208
+on:
+  push:
+    branches: ['qa/akiya-acquisition-validation-20261208']
+    paths: ['.github/workflows/akiya-acquisition-operator-r2-retry-20261208.yml']
+permissions:
+  contents: read
+concurrency:
+  group: akiya-cloudflare-stage1-v4
+  cancel-in-progress: false
+jobs:
+  publish-existing-static-site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      PROJECT: akiya-pocket-aomori
+      SOURCE_SHA: a8ba2a610ef2f99dbc91589e798ba88b01cdc67b
+      PREVIOUS_COMMIT: 235a4e854e5fb2f49a0103c1a078f5d760af1439
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rebuild exact validated candidate without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/qa/akiya-acquisition-validation-20261208
+          test "$(git rev-parse HEAD^)" = 4384c56b484f1462e5e016c0a6c2094eb97c0646
+          test "$(git log -1 --format=%H -- akiya-pocket scripts/build-akiya-cloudflare-pages.mjs)" = "$SOURCE_SHA"
+          git diff --exit-code 4384c56b484f1462e5e016c0a6c2094eb97c0646 HEAD -- akiya-pocket scripts/build-akiya-cloudflare-pages.mjs scripts/test-akiya-returning-customer.cjs
+          export AKIYA_CANONICAL_ORIGIN="$ORIGIN" AKIYA_DEPLOYMENT_URL="$ORIGIN" AKIYA_SOURCE_SHA="$SOURCE_SHA"
+          curl -fsSL --max-time 20 "$ORIGIN/DEPLOYMENT.json?release=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/previous-marker.json"
+          jq -e --arg s "$SOURCE_SHA" --arg c "$PREVIOUS_COMMIT" '.sourceSha==$s and .overlayCommit==$c and .repairRevision=="2026-12-08-acquisition-r3" and .repairPageCount==43 and .acquisitionRevision=="2026-12-08-mutsu-r2" and .operatorRevision=="2026-12-08-operator-r1" and .customerPageCount==44' "$RUNNER_TEMP/previous-marker.json" >/dev/null
+          node --check scripts/akiya-v2-stage1/hotfix/analytics.js
+          python3 -m py_compile scripts/akiya-v2-stage1/apply.py scripts/akiya-v2-stage1/hotfix/apply.py
+          node scripts/build-akiya-cloudflare-pages.mjs
+          node scripts/test-akiya-returning-customer.cjs
+          python3 scripts/akiya-v2-stage1/apply.py
+          python3 scripts/akiya-v2-stage1/hotfix/apply.py
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          import json,hashlib
+          root=Path('dist')
+          m=json.loads((root/'DEPLOYMENT.json').read_text())
+          assert m['repairRevision']=='2026-12-08-acquisition-r3' and m['repairPageCount']==43
+          assert not (root/'functions').exists() and not (root/'_worker.js').exists() and not (root/'control-center').exists()
+          assert not any(p.is_symlink() for p in root.rglob('*'))
+          assert hashlib.sha256((root/'assets/site-acceptance-r1.js').read_bytes()).hexdigest()=='c74240df2e85fd6ebee9b7c721f1c42b5c96fd979d0a5a9a8e5386e352b1bba5'
+          class Scripts(HTMLParser):
+              def __init__(self): super().__init__(); self.s=[]; self.meta=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='script' and a.get('src'): self.s.append(a['src'])
+                  if tag=='meta' and a.get('name')=='akiya-repair-revision': self.meta.append(a.get('content'))
+          pages=list(root.glob('*.html'))
+          assert len(pages)==43
+          for p in pages:
+              i=Scripts();i.feed(p.read_text())
+              assert i.meta==['2026-12-08-acquisition-r3'],p.name
+              assert i.s.count('assets/site-acquisition-r3.js')==1 and 'assets/site-acceptance-r1.js' not in i.s,p.name
+              if p.name=='account-recovery.html':
+                  assert 'assets/api.js' not in i.s,p.name
+              else:
+                  assert 'assets/api.js' in i.s and i.s.index('assets/api.js')<i.s.index('assets/site-acquisition-r3.js'),p.name
+          print('RELEASE_REBUILD_PASS',len(pages))
+          PY
+          python3 scripts/akiya-v2-stage1/hotfix/mutsu.py
+          jq -e '.customerPageCount==44 and .acquisitionRoutes==["mutsu-city.html"] and .acquisitionRevision=="2026-12-08-mutsu-r2" and .operatorRevision=="2026-12-08-operator-r2"' dist/DEPLOYMENT.json >/dev/null
+      - name: Validate new local landing page rendering
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome=$(command -v google-chrome || command -v chromium)
+          export CHROME_BIN="$chrome"
+          npm install --prefix "$RUNNER_TEMP/mutsu-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/local-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 10); do if curl -fsS http://127.0.0.1:8765/mutsu-city.html >/dev/null; then break; fi; sleep 1; done
+          node scripts/akiya-v2-stage1/hotfix/test-mutsu-local.cjs
+      - name: Verify unchanged existing project and production deployment
+        id: gate
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}" && test -n "${CLOUDFLARE_ACCOUNT_ID:-}"
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project.json"
+          jq -e --arg p "$PROJECT" --arg sha "$PREVIOUS_COMMIT" '.success==true and .result.name==$p and .result.subdomain==($p+".pages.dev") and .result.production_branch=="main" and .result.source==null and (.result.canonical_deployment.id|type=="string" and length>0) and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project.json" >/dev/null
+          curl -fsSL --max-time 20 "$ORIGIN/DEPLOYMENT.json?gate=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/gate-marker.json"
+          cmp "$RUNNER_TEMP/previous-marker.json" "$RUNNER_TEMP/gate-marker.json"
+          previous_id=$(jq -er '.result.canonical_deployment.id' "$RUNNER_TEMP/project.json")
+          [[ "$previous_id" =~ ^[a-f0-9-]{36}$ ]]
+          echo "previous_id=$previous_id" >> "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/project.json"
+          echo 'EXISTING_STATIC_PROJECT_GATE_PASS'
+      - name: Publish only existing static Pages project
+        id: deploy
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.119.0 pages deploy dist --project-name "$PROJECT" --branch main --commit-hash "$GITHUB_SHA" --commit-message 'Akiya operator information R2'
+      - name: Verify actual production bytes and core API health
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,time,urllib.request,urllib.parse,urllib.error
+          from pathlib import Path
+          origin=os.environ['ORIGIN']
+          root=Path('dist')
+          expected=json.loads((root/'DEPLOYMENT.json').read_text())
+          def get(rel,attempt=0):
+              url=origin+'/'+urllib.parse.quote(rel,safe='/')+'?r3_verify='+os.environ['GITHUB_RUN_ID']+'-'+str(attempt)
+              req=urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'AkiyaReleaseParity/1.0'})
+              with urllib.request.urlopen(req,timeout=25) as r:
+                  if r.status!=200: raise RuntimeError('HTTP '+str(r.status))
+                  return r.read()
+          for i in range(12):
+              try:
+                  marker=json.loads(get('DEPLOYMENT.json',i))
+                  if marker==expected:break
+              except Exception:pass
+              time.sleep(3)
+          else:raise RuntimeError('LIVE_RELEASE_MARKER_MISMATCH')
+          assert marker['overlayCommit']==os.environ['GITHUB_SHA']
+          files=[p for p in root.rglob('*') if p.is_file() and p.relative_to(root).as_posix() not in ('_headers','_redirects','DEPLOYMENT.json')]
+          def verify(p):
+              rel=p.relative_to(root).as_posix()
+              for i in range(3):
+                  try:
+                      if get(rel,i)==p.read_bytes():return rel,True
+                  except Exception:pass
+                  time.sleep(1)
+              return rel,False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool: results=list(pool.map(verify,files))
+          failures=[r for r,ok in results if not ok]
+          assert not failures,'LIVE_PARITY_FAILURE '+repr(failures)
+          assert get('')==(root/'index.html').read_bytes(),'HOME_BYTES_MISMATCH'
+          assert '事業形態' not in get('about.html').decode('utf-8'),'OPERATOR_FORM_NOT_REMOVED'
+          for rel,sha in expected['repairAssets'].items():
+              assert hashlib.sha256(get(rel)).hexdigest()==sha,rel
+          assert marker['customerPageCount']==44 and marker['acquisitionRevision']=='2026-12-08-mutsu-r2' and marker['operatorRevision']=='2026-12-08-operator-r2'
+          assert sum(p.suffix=='.html' and p.parent==root for p in files)==44
+          for rel,sha in expected['acquisitionAssets'].items():
+              assert hashlib.sha256(get(rel)).hexdigest()==sha,rel
+          for slug in ('akiya-pocket-api','akiya-pocket-payment-api'):
+              req=urllib.request.Request('https://fpgtwgtoqtokpitzlbie.supabase.co/functions/v1/'+slug,headers={'Origin':origin})
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(req,timeout=30) as r: data=json.load(r)
+                      break
+                  except (TimeoutError,urllib.error.URLError) as e:
+                      print('API_HEALTH_RETRY',slug,attempt+1,type(e).__name__)
+                      if attempt==2:raise
+                      time.sleep(3)
+              assert data.get('ok') is True and data.get('ready') is True,slug
+              if slug=='akiya-pocket-payment-api': assert data.get('amountJpy')==3480 and data.get('paymentLinkReady') is True
+          print('LIVE_RELEASE_PARITY_PASS',len(files),'pages',sum(p.suffix=='.html' and p.parent==root for p in files),'repair_assets',len(expected['repairAssets']))
+          PY
+      - name: Restore previous production if this release failed
+        if: ${{ always() && steps.gate.outcome == 'success' && (steps.deploy.outcome == 'failure' || (steps.deploy.outcome == 'success' && steps.verify.outcome != 'success')) }}
+        shell: bash
+        env:
+          PREVIOUS_ID: ${{ steps.gate.outputs.previous_id }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project-now.json"
+          current=$(jq -r '.result.canonical_deployment.id' "$RUNNER_TEMP/project-now.json")
+          if [ "$current" = "$PREVIOUS_ID" ]; then echo 'ROLLBACK_NOT_REQUIRED'; exit 0; fi
+          jq -e --arg sha "$GITHUB_SHA" '.success==true and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project-now.json" >/dev/null
+          curl -fsS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target/deployments/$PREVIOUS_ID/rollback" -o "$RUNNER_TEMP/rollback.json"
+          jq -e '.success==true' "$RUNNER_TEMP/rollback.json" >/dev/null
+          for i in $(seq 1 12); do
+            if curl -fsSL --max-time 20 "$ORIGIN/DEPLOYMENT.json?rollback=$GITHUB_RUN_ID-$i" -o "$RUNNER_TEMP/rollback-marker.json" && cmp -s "$RUNNER_TEMP/previous-marker.json" "$RUNNER_TEMP/rollback-marker.json"; then echo 'ROLLBACK_VERIFIED'; exit 0; fi
+            sleep 3
+          done
+          echo 'ROLLBACK_ACCEPTED_BUT_NOT_VERIFIED'
+          exit 1
+      - name: No outbound communications
+        if: always()
+        run: echo 'No customer contact, no ad changes, no IndexNow submission, no payment, no artifact upload.'
