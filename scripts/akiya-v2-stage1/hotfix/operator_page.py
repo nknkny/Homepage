@@ -9,13 +9,22 @@ def improve_operator(root):
     css_rel='assets/v2-stage1/operator-r1.css'
     css=Path('scripts/akiya-v2-stage1/hotfix/operator-r1.css').read_bytes()
     (root/css_rel).write_bytes(css)
-    marker='2026-12-08-operator-r1'
-    labels=['屋号','代表者','事業形態','所在地','電話番号','メールアドレス','受付時間','適格請求書発行事業者登録番号','登録年月日']
+    marker='2026-12-08-operator-r2'
+    labels=['屋号','代表者','所在地','電話番号','メールアドレス','受付時間','適格請求書発行事業者登録番号','登録年月日']
     if 'name="akiya-operator-revision" content="'+marker+'"' in old:
         # Repeat builds retain the verified operator content and stylesheet.
         result=old
         assert result.count('href="'+css_rel+'"')==1
-        assert len(re.findall(r'<dt>[^<]+</dt>',re.search(r'<dl class="op-facts">.*?</dl>',result,re.S).group(0)))==9
+        assert len(re.findall(r'<dt>[^<]+</dt>',re.search(r'<dl class="op-facts">.*?</dl>',result,re.S).group(0)))==8
+    elif 'name="akiya-operator-revision" content="2026-12-08-operator-r1"' in old:
+        # Remove just the optional business-form row from the live R1 layout.
+        panel=re.search(r'<dl class="op-facts">.*?</dl>',old,re.S)
+        assert panel
+        revised,n=re.subn(r'<div><dt>事業形態</dt><dd>.*?</dd></div>','',panel.group(0),flags=re.S)
+        assert n==1
+        result=old[:panel.start()]+revised+old[panel.end():]
+        result,n=re.subn(r'(name="akiya-operator-revision" content=")2026-12-08-operator-r1(")',lambda m:m.group(1)+marker+m.group(2),result)
+        assert n==1
     else:
         match=re.search(r'<div class="panel"><h2>運営者情報</h2>(.*?)</div>',old,re.S)
         assert match, 'operator source missing'
@@ -24,7 +33,8 @@ def improve_operator(root):
             k={'代表':'代表者','電話':'電話番号','メール':'メールアドレス'}.get(k,k)
             assert k not in facts,k
             facts[k]=v
-        assert set(facts)==set(labels), 'operator fields changed'
+        assert set(facts) in (set(labels),set(labels)|{'事業形態'}), 'operator fields changed'
+        facts.pop('事業形態',None)
         # Copy published values exactly, never introduce new personal information.
         legal=(root/'commercial.html').read_text()
         for k in ('屋号','代表者','所在地','適格請求書発行事業者登録番号','登録年月日'):
@@ -48,6 +58,9 @@ def improve_operator(root):
                 if tag=='a' and a.get('href'):self.links.append(a['href'])
         before=Links();before.feed(old);after=Links();after.feed(result)
         assert set(before.links)<=set(after.links),'existing link removed'
+    panel=re.search(r'<dl class="op-facts">.*?</dl>',result,re.S)
+    assert panel and re.findall(r'<dt>([^<]+)</dt>',panel.group(0))==labels
+    assert '事業形態' not in result
     assert len(re.findall(r'<h1\b',result))==1
     p.write_text(result,encoding='utf-8')
     return {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest(),css_rel:hashlib.sha256(css).hexdigest()}
