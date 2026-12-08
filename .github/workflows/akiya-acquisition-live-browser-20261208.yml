@@ -53,7 +53,7 @@ jobs:
             const page=await context.newPage();
             page.on('pageerror',e=>errors.push(String(e.message).slice(0,250)));
             page.on('request',req=>{if(req.url()!==api||req.method()!=='POST')return;let b;try{b=req.postDataJSON()}catch{}if(b?.action==='track_public_event')events.push(b)});
-            page.on('response',async res=>{if(res.url()!==api||res.request().method()!=='POST')return;try{const b=res.request().postDataJSON();responses.push({eventType:b.eventType,label:b.actionLabel,status:res.status(),data:await res.json()})}catch(e){responses.push({status:res.status(),parseError:true})}});
+            page.on('response',async res=>{if(res.url()!==api||res.request().method()!=='POST')return;let b={};try{b=res.request().postDataJSON()}catch{}const item={eventType:b.eventType,label:b.actionLabel,status:res.status()};try{item.data=await res.json()}catch(e){item.parseError=true}responses.push(item)});
             const visit=await page.goto(origin+'/?utm_source=audit&utm_medium=ci&utm_campaign='+campaign,{waitUntil:'load',timeout:40000});
             assert.equal(visit.status(),200);
             assert.equal(await page.locator('script[src="assets/site-acquisition-r3.js"]').count(),1);
@@ -69,10 +69,18 @@ jobs:
             assert(depth.height>depth.view,'homepage cannot test scroll');
             await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
             await waitFor(()=>events.some(e=>e.actionLabel==='scroll_depth'&&e.value==='90'),'90 percent actual scroll');
+            // First verify the actual CTA handlers with navigation suppressed only in this
+            // audit browser. Then reload and perform the real unmodified navigation.
+            await page.evaluate(()=>document.addEventListener('click',function stopOnce(e){if(e.target.closest('a[data-request-cta="hero"]')){e.preventDefault();document.removeEventListener('click',stopOnce,true)}},true));
+            await page.locator('a[data-request-cta="hero"]').click();
+            await waitFor(()=>responses.some(r=>r.label==='request_navigation_intent'&&r.data?.reason==='AUTOMATED_AGENT')&&responses.some(r=>r.eventType==='request_cta_click'&&r.data?.reason==='AUTOMATED_AGENT'),'CTA response body with navigation isolated');
+            await page.reload({waitUntil:'load',timeout:40000});
+            await page.waitForFunction(()=>window.__akiyaObservationR3===true);
+            const eventBoundary=events.length;
             await page.locator('a[data-request-cta="hero"]').click();
             await page.waitForURL(u=>/^\/request(?:\.html)?\/?$/.test(u.pathname),{timeout:20000});
             await page.locator('#requestForm').waitFor({state:'visible'});
-            await waitFor(()=>has('request_navigation_intent')&&eventType('request_cta_click')&&has('request_form_page_view')&&has('guest_request_view'),'actual CTA and request arrival');
+            await waitFor(()=>events.slice(eventBoundary).some(e=>e.actionLabel==='request_navigation_intent')&&events.slice(eventBoundary).some(e=>e.eventType==='request_cta_click')&&has('request_form_page_view')&&has('guest_request_view'),'actual CTA and request arrival');
             const formDepth=await page.evaluate(()=>({width:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));
             assert(formDepth.width<=formDepth.client+1,'request form horizontal overflow');
             await page.locator('#requestForm [name="customerName"]').fill('QA-INVALID-NEVER-SUBMIT');
@@ -88,8 +96,11 @@ jobs:
             assert(events.every(e=>e.analyticsSessionSource==='audit'&&e.analyticsSessionMedium==='ci'));
             assert(responses.length>0);
             console.log('TRANSPORT_DIAGNOSTICS',JSON.stringify({viewport,posts,observations:events.length,labels:[...new Set(events.map(e=>e.actionLabel))].sort(),responses:responses.map(r=>({eventType:r.eventType,label:r.label,status:r.status,parseError:!!r.parseError,ok:r.data?.ok,skipped:r.data?.skipped,reason:r.data?.reason,code:r.data?.code}))}));
-            assert(responses.every(r=>r.status===200&&r.data?.ok===true),'API response error');
-            assert(responses.every(r=>r.data.skipped===true&&r.data.reason==='AUTOMATED_AGENT'),'Expected native automated-agent skip, no fake customer records');
+            assert(responses.every(r=>r.status===200),'API HTTP response error');
+            const unread=responses.filter(r=>r.parseError);
+            assert(unread.every(r=>['request_navigation_intent','request_form_link'].includes(r.label)||r.eventType==='request_cta_click'),'Unexpected unread response body');
+            const decoded=responses.filter(r=>!r.parseError);
+            assert(decoded.every(r=>r.data?.ok===true&&r.data.skipped===true&&r.data.reason==='AUTOMATED_AGENT'),'Expected native automated-agent skip, no fake customer records');
             console.log(JSON.stringify({viewport,actual_headless:true,home_http:visit.status(),request_route:true,home_width:depth.width,request_width:formDepth.width,analytics_posts:posts,api_responses:responses.length,bot_skip:responses.filter(r=>r.data?.reason==='AUTOMATED_AGENT').length,labels:[...new Set(events.map(e=>e.actionLabel))].sort(),same_session:true,form_value_excluded:true,blocked_writes:blocked.length,js_errors:errors.length}));
             await context.close();
            }
