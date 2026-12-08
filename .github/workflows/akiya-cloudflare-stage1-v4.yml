@@ -458,7 +458,7 @@ jobs:
           for attempt in $(seq 1 18); do
             marker="$RUNNER_TEMP/deployment-$attempt.json"
             if curl -fsSL --max-time 20 "$ORIGIN/DEPLOYMENT.json?v=$GITHUB_RUN_ID-$attempt" -o "$marker" \
-              && jq -e --arg o "$ORIGIN" --arg s "$SOURCE_SHA" '.canonicalOrigin==$o and .build=="2026-08-31-acquisition-r3" and .sourceSha==$s and .designRevision=="2026-12-06-v2-all-pages" and .repairRevision=="2026-12-07-acceptance-r1" and .repairPageCount==43' "$marker" >/dev/null; then
+              && jq -e --arg o "$ORIGIN" --arg s "$SOURCE_SHA" '.canonicalOrigin==$o and .build=="2026-08-31-acquisition-r3" and .sourceSha==$s and .designRevision=="2026-12-06-v2-all-pages" and .repairRevision=="2026-12-08-acquisition-r3" and .repairPageCount==43' "$marker" >/dev/null; then
               matched=1; break
             fi
             if [ "$MODE" = 'verify-only' ]; then break; fi

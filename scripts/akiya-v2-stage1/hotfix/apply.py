@@ -3,11 +3,22 @@ import re,json,os,shutil,hashlib
 from html.parser import HTMLParser
 root=Path("dist")
 src=Path("scripts/akiya-v2-stage1/hotfix")
-revision="2026-12-07-acceptance-r1"
+revision="2026-12-08-acquisition-r3"
 marker=json.loads((root/"DEPLOYMENT.json").read_text())
 assert marker["designRevision"]=="2026-12-06-v2-all-pages" and marker["v2PageCount"]==43
 # Keep old immutable assets intact; publish fresh URLs for each repaired asset.
-assets={"analytics.js":"assets/site-acceptance-r1.js","guest-request.js":"assets/pages/guest-request-acceptance-r1.js","guest-payment-success.js":"assets/pages/guest-payment-success-acceptance-r1.js","compat.css":"assets/v2-stage1/compat-acceptance-r1.css"}
+assets={"analytics.js":"assets/site-acquisition-r3.js","guest-request.js":"assets/pages/guest-request-acceptance-r1.js","guest-payment-success.js":"assets/pages/guest-payment-success-acceptance-r1.js","compat.css":"assets/v2-stage1/compat-acceptance-r1.css"}
+# Keep the previous immutable tracker available to cached HTML; derive and verify
+# the exact previous bytes, never fetch credentials or modify transaction scripts.
+analytics=(src/"analytics.js").read_bytes()
+separator=b"\n/* Acquisition observation r3:"
+assert analytics.count(separator)==1,"unexpected R3 append boundary"
+old_analytics_bytes=analytics.split(separator,1)[0]
+assert hashlib.sha256(old_analytics_bytes).hexdigest()=="c74240df2e85fd6ebee9b7c721f1c42b5c96fd979d0a5a9a8e5386e352b1bba5","old tracker hash mismatch"
+(root/"assets/site-acceptance-r1.js").write_bytes(old_analytics_bytes)
+preserved_hashes={"guest-request.js":"198104db3a49cde431e478dd772ff8de05796a3ef481f91ee323512b8a12f4a1","guest-payment-success.js":"d66e9919fbd818641aa2f9a5a7c760bd21bf3dd143646615efab0e9035300201","compat.css":"18e5fb54f2b37d1b93ed94cabe4d37d562de7c42afbf5aeb233860bce7b485f7"}
+for name,expected in preserved_hashes.items():
+    assert hashlib.sha256((src/name).read_bytes()).hexdigest()==expected,"existing repair asset mismatch "+name
 for name,rel in assets.items():
     shutil.copyfile(src/name,root/rel)
 class Inv(HTMLParser):
@@ -24,7 +35,7 @@ def inv(s):
     p=Inv();p.feed(s);return p
 pages=list(sorted(root.glob("*.html")))
 assert len(pages)==43
-old_analytics=re.compile(r'(?<=src=")assets/site(?:-[0-9a-f]{12}|-acceptance-r1)?\.js(?:\?[^"]*)?(?=")')
+old_analytics=re.compile(r'(?<=src=")assets/site(?:-[0-9a-f]{12}|-acceptance-r1|-acquisition-r3)?\.js(?:\?[^"]*)?(?=")')
 old_request=re.compile(r'(?<=src=")assets/pages/guest-request(?:-acceptance-r1)?\.js(?:\?[^"]*)?(?=")')
 old_result=re.compile(r'(?<=src=")assets/pages/guest-payment-success(?:-acceptance-r1)?\.js(?:\?[^"]*)?(?=")')
 old_compat=re.compile(r'(?<=href=")assets/v2-stage1/compat(?:-acceptance-r1)?\.css(?:\?[^"]*)?(?=")')
@@ -47,9 +58,17 @@ for p in pages:
     if p.name=="aomori-city.html":
         out=out.replace('<h2>目的が違う4つの入口</h2></div><div class="grid-3">','<h2>目的に合わせて確認する</h2></div><div class="grid-3 area-entry-grid">',1)
         assert "目的が違う4つの入口" not in out
-    if 'name="akiya-repair-revision"' not in out:
-        out=out.replace("</head>",'<meta name="akiya-repair-revision" content="'+revision+'"></head>',1)
-    assert revision in out,p.name
+    meta_pattern=r'<meta\s+name="akiya-repair-revision"\s+content="[^"]*"\s*/?>'
+    meta_tag='<meta name="akiya-repair-revision" content="'+revision+'">'
+    meta_count=len(re.findall(meta_pattern,out))
+    assert meta_count<=1,"duplicate revision marker "+p.name
+    if meta_count:
+        out=re.sub(meta_pattern,lambda m:meta_tag,out,count=1)
+    else:
+        assert 'name="akiya-repair-revision"' not in out,"unexpected revision format "+p.name
+        assert out.count("</head>")==1,p.name
+        out=out.replace("</head>",meta_tag+"</head>",1)
+    assert out.count(meta_tag)==1,p.name
     after=inv(out)
     assert before.fields==after.fields and before.forms==after.forms and before.links==after.links and before.ids==after.ids,"business contract changed "+p.name
     p.write_text(out,encoding="utf-8")

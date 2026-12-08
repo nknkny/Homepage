@@ -119,3 +119,61 @@ document.addEventListener('DOMContentLoaded',()=>AkiyaUI.turnstileForms().forEac
    addEventListener('scroll',onScroll,{passive:true});onScroll();
  });
 })();
+
+/* Acquisition observation r3: measurement only, no order/payment changes. */
+(function(){
+ 'use strict';
+ const run=()=>{
+   const api=window.AkiyaAnalytics;
+   if(!api||typeof api.publicTrack!=='function'||window.__akiyaObservationR3)return;
+   window.__akiyaObservationR3=true;
+   const page=(location.pathname.replace(/\.html$/,'').replace(/\/+$/,'')||'/');
+   // Restrict additional telemetry to the public sales funnel; never add API loading to account or test pages.
+   const salesPages=new Set(["/","/index","/about","/ai-training-policy","/aomori-city","/aomori-vacant-house-checklist","/aomori-vacant-house-one-time-check","/aomori-vacant-house-photo-report","/commercial","/contact","/faq","/flow","/inherited-home-aomori","/parent-facility-home-aomori","/payment","/privacy","/remote-home-aomori","/report-sample","/service-terms","/service","/snow-vacant-home-aomori","/terms","/vacant-home-after-storm-aomori","/vacant-home-notice-aomori","/vacant-home-weeds-aomori","/request","/checkout","/payment-success","/mutsu-city"]);
+   if(!salesPages.has(page))return;
+   // Never send form values, email addresses, phone numbers, order IDs, or query strings.
+   const safeFields=new Set(['customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','accessPermission','requestConsent','preferredDate1','preferredDate2']);
+   const seen=new Set();
+   const send=(label,value='')=>{
+     const key=label+'|'+value;
+     if(seen.has(key))return;seen.add(key);
+     try{void Promise.resolve(api.publicTrack('value_engagement',{contentCategory:'funnel_observation',contentId:'r3',actionLabel:label,value:String(value)})).catch(()=>{});}catch{}
+   };
+   // A versioned observation marker distinguishes script initialization from absence of interaction.
+   send('observation_ready');
+   let visibleMs=0,lastVisible=null,timer=null;
+   const stop=()=>{if(lastVisible!==null){visibleMs+=performance.now()-lastVisible;lastVisible=null;}if(timer!==null){clearTimeout(timer);timer=null;}};
+   const tick=()=>{stop();if(visibleMs>=10000)send('engaged_10s');else start();};
+   function start(){if(document.visibilityState!=='visible'||seen.has('engaged_10s|')||lastVisible!==null)return;lastVisible=performance.now();timer=setTimeout(tick,Math.max(1,10000-visibleMs));}
+   document.addEventListener('visibilitychange',()=>{stop();start();});start();
+   const onScroll=()=>{const max=document.documentElement.scrollHeight-innerHeight;if(max<=0)return;const ratio=Math.max(0,scrollY)/max;for(const n of [25,50,75,90])if(ratio>=n/100)send('scroll_depth',String(n));};
+   window.addEventListener('scroll',onScroll,{passive:true});
+   if(page==='/service')send('service_price_page_view');
+   if(page==='/flow')send('service_flow_page_view');
+   if(page==='/about')send('operator_page_view');
+   if(page==='/faq')send('faq_page_view');
+   if(page==='/request')send('request_form_page_view');
+   if(page==='/checkout')send('checkout_page_view');
+   if(page==='/payment-success')send('payment_return_page_view'); // NOT proof of payment.
+   document.addEventListener('click',e=>{
+     const target=e.target instanceof Element?e.target.closest('a[href]'):null;if(!target)return;
+     const href=target.getAttribute('href')||'';
+     if(/^tel:/i.test(href))send('contact_click','phone');
+     else if(/^mailto:/i.test(href))send('contact_click','email');
+     else {let u;try{u=new URL(href,location.href);}catch{return;}if(u.origin!==location.origin)return;
+       const p=u.pathname.replace(/\.html$/,'').replace(/\/+$/,'');
+       if(p==='/service')send('detail_link_click','service');
+       else if(p==='/flow')send('detail_link_click','flow');
+       else if(p==='/about')send('detail_link_click','operator');
+       else if(p==='/report-sample')send('detail_link_click','report');
+       else if(p==='/request')send('request_navigation_intent');
+     }
+   },{capture:true,passive:true});
+   const form=document.getElementById('requestForm');
+   if(form){
+     form.addEventListener('invalid',e=>{const field=e.target?.name;if(safeFields.has(field))send('request_validation_error',field);},true);
+   }
+ };
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run,{once:true});else run();
+})();
+
