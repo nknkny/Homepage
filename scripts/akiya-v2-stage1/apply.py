@@ -47,9 +47,9 @@ def read_page(n):
     return n,get(n).decode("utf-8")
 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool: live=dict(pool.map(read_page,pages))
 assert "2026-12-06-v2-" in live["index.html"]
-assert "requestForm" in live["request.html"] and "guest-request.js" in live["request.html"]
+assert "requestForm" in live["request.html"] and re.search(r'src="assets/pages/guest-request(?:-acceptance-r1)?\.js(?:\?[^"]*)?"', live["request.html"]), "REFUSE unrecognized guest request script"
 assert "payButton" in live["checkout.html"] and "guest-checkout.js" in live["checkout.html"]
-assert "guest-payment-success.js" in live["payment-success.html"]
+assert re.search(r'src="assets/pages/guest-payment-success(?:-acceptance-r1)?\.js(?:\?[^"]*)?"', live["payment-success.html"]), "REFUSE unrecognized payment return script"
 assetdir=root/"assets"/"v2-stage1"
 assetdir.mkdir(parents=True,exist_ok=True)
 for name in ("site.css","details.css","site.js","compat.css"):

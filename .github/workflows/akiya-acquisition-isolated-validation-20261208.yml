@@ -1,0 +1,70 @@
+name: Akiya Acquisition Isolated Validation 20261208
+
+on:
+  push:
+    branches: ['qa/akiya-acquisition-validation-20261208']
+    paths:
+      - '.github/workflows/akiya-acquisition-isolated-validation-20261208.yml'
+      - 'scripts/akiya-v2-stage1/**'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm isolated source and build static artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/qa/akiya-acquisition-validation-20261208
+          export ORIGIN=https://akiya-pocket-aomori.pages.dev
+          export SOURCE_SHA=$(git log -1 --format=%H -- akiya-pocket scripts/build-akiya-cloudflare-pages.mjs)
+          test "$SOURCE_SHA" = a8ba2a610ef2f99dbc91589e798ba88b01cdc67b
+          export AKIYA_CANONICAL_ORIGIN="$ORIGIN" AKIYA_DEPLOYMENT_URL="$ORIGIN" AKIYA_SOURCE_SHA="$SOURCE_SHA"
+          node --check scripts/akiya-v2-stage1/hotfix/analytics.js
+          python3 -m py_compile scripts/akiya-v2-stage1/apply.py scripts/akiya-v2-stage1/hotfix/apply.py
+          node scripts/build-akiya-cloudflare-pages.mjs
+          node scripts/test-akiya-returning-customer.cjs
+          python3 scripts/akiya-v2-stage1/apply.py
+          python3 scripts/akiya-v2-stage1/hotfix/apply.py
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          from html.parser import HTMLParser
+          root=Path('dist')
+          m=json.loads((root/'DEPLOYMENT.json').read_text())
+          assert m['repairRevision']=='2026-12-08-acquisition-r3' and m['repairPageCount']==43
+          assert not (root/'functions').exists() and not (root/'_worker.js').exists() and not (root/'control-center').exists()
+          assert hashlib.sha256((root/'assets/site-acceptance-r1.js').read_bytes()).hexdigest()=='c74240df2e85fd6ebee9b7c721f1c42b5c96fd979d0a5a9a8e5386e352b1bba5'
+          class Scripts(HTMLParser):
+              def __init__(self): super().__init__(); self.s=[]; self.meta=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='script' and a.get('src'): self.s.append(a['src'])
+                  if tag=='meta' and a.get('name')=='akiya-repair-revision': self.meta.append(a.get('content'))
+          pages=list(root.glob('*.html')); tracked=0
+          for p in pages:
+              inv=Scripts(); inv.feed(p.read_text())
+              assert inv.meta==['2026-12-08-acquisition-r3'],p.name
+              if 'assets/site-acquisition-r3.js' in inv.s:
+                  assert inv.s.count('assets/site-acquisition-r3.js')==1 and 'assets/site-acceptance-r1.js' not in inv.s,p.name
+                  assert 'assets/api.js' in inv.s and inv.s.index('assets/api.js')<inv.s.index('assets/site-acquisition-r3.js'),p.name
+                  tracked+=1
+          assert len(pages)==43 and tracked>=35
+          for n in ['index.html','request.html','checkout.html','payment-success.html']:
+              assert 'assets/site-acquisition-r3.js' in (root/n).read_text(),n
+          assert 'assets/pages/guest-request-acceptance-r1.js' in (root/'request.html').read_text()
+          assert 'assets/pages/guest-payment-success-acceptance-r1.js' in (root/'payment-success.html').read_text()
+          assert 'assets/pages/guest-checkout.js' in (root/'checkout.html').read_text()
+          print('ISOLATED_FULL_BUILD_PASS',len(pages),tracked)
+          PY
+          git diff --exit-code -- akiya-pocket
+      - name: Explicit no-write declaration
+        run: echo 'Validation only. No deployment, no issue comments, no IndexNow, no payment, no artifact upload.'
