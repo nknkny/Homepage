@@ -74,9 +74,11 @@ locations=[e.text for e in ET.fromstring(sitemap.read_bytes()).iter('{http://www
 assert len(locations)==24 and len(set(locations))==24 and locations.count(canonical)==1
 from operator_page import improve_operator
 changed.update(improve_operator(root))
+from purpose_cleanup import apply_purpose,REVISION
+changed.update(apply_purpose(root))
 changed['sitemap.xml']=new_sha
 changed[css_rel]=digest((root/css_rel).read_bytes())
-marker.update(operatorRevision='2026-12-08-operator-r4',acquisitionRevision='2026-12-08-mutsu-r2',acquisitionRoutes=[route],customerPageCount=44,acquisitionAssets=changed)
+marker.update(purposeRevision=REVISION,operatorRevision='2026-12-08-operator-r4',acquisitionRevision='2026-12-08-mutsu-r2',acquisitionRoutes=[route],customerPageCount=44,acquisitionAssets=changed)
 (root/'DEPLOYMENT.json').write_text(json.dumps(marker,ensure_ascii=False,indent=2)+'\n')
 assert len(list(root.glob('*.html')))==44
 print('MUTSU_ADDITIVE_GATE_PASS',len(locations),'customer_pages',44,'base_contract',43)
