@@ -1,0 +1,198 @@
+name: Akiya Dot review preview R4 20261208
+on:
+  push:
+    branches: ['qa/akiya-acquisition-validation-20261208']
+    paths: ['.github/workflows/akiya-dot-preview-r4-20261208.yml']
+permissions:
+  contents: read
+jobs:
+  preview-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      PROJECT: akiya-pocket-aomori
+      PREVIEW_BRANCH: dot-review-20261208
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build a read-only comparison preview from current published pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import urllib.request, urllib.parse, json, re, html, hashlib
+          origin='https://akiya-pocket-aomori.pages.dev'
+          root=Path('dot-preview')
+          root.mkdir()
+          def get(path):
+              req=urllib.request.Request(origin+'/'+path,headers={'User-Agent':'AkiyaPreviewBuilder/1.0'})
+              with urllib.request.urlopen(req,timeout=30) as r:return r.read()
+          marker=get('DEPLOYMENT.json')
+          assert json.loads(marker)['overlayCommit']=='c607144c689c07ea22242029f1450c46e640083e'
+          raw=get('index.html').decode('utf-8')
+          assert 'hero-heading' in raw and 'hero-summary' in raw and 'hero-media' in raw
+          core=('service.html','flow.html','about.html','contact.html','faq.html','payment.html','commercial.html','privacy.html','service-terms.html','terms.html','ai-training-policy.html')
+          def sanitize(s):
+              s=re.sub(r'<script\b[^>]*>.*?</script>','',s,flags=re.S|re.I)
+              s=re.sub(r'<meta\b[^>]*(?:google-site-verification|name="robots"|property="og:[^"]*"|name="twitter:[^"]*")[^>]*>','',s,flags=re.I)
+              s=re.sub(r'<link\b[^>]*rel="canonical"[^>]*>','',s,flags=re.I)
+              s=s.replace('</head>','<meta name="robots" content="noindex,nofollow,noarchive"><link rel="stylesheet" href="preview.css"></head>',1)
+              s=re.sub(r'<title>.*?</title>',lambda m:'<title>比較用プレビュー｜'+m.group()[7:-8]+'</title>',s,flags=re.S)
+              def link(m):
+                  href=m.group(1)
+                  u=urllib.parse.urlsplit(href)
+                  if href.startswith('#'):return m.group()
+                  if not u.scheme and not u.netloc and u.path in ('index.html','report-sample.html','request.html','preview.css')+core:return 'href="'+u.path+'"'
+                  if not u.scheme and not u.netloc and u.path in ('','/'):return 'href="index.html"'
+                  return 'href="navigation.html"'
+              # Only modify anchor links, not stylesheets.
+              s=re.sub(r'<a\b[^>]*>',lambda m:re.sub(r'href="([^"]+)"',link,m.group()),s)
+              s=s.replace('</body>','<aside class="review-note">Dot確認用・非本番プレビュー。依頼送信・決済・アクセス計測は無効です。<a href="index.html">改善案</a> ｜ <a href="before.html">変更前</a></aside></body>')
+              return s
+          before=sanitize(raw)
+          (root/'before.html').write_text(before)
+          header='''<header class="simple-header"><div class="simple-wrap simple-header-inner"><a class="simple-logo" href="index.html">空家ポケット</a><details class="simple-menu"><summary>メニュー <span aria-hidden="true">☰</span></summary><nav aria-label="メニュー"><a href="service.html">サービス・料金</a><a href="report-sample.html">報告例</a><a href="flow.html">ご利用の流れ</a><a href="contact.html">お問い合わせ</a><a href="about.html">運営者情報</a></nav></details></div></header>'''
+          footer='''<footer class="simple-footer"><div class="simple-wrap"><nav aria-label="サイト情報"><a href="contact.html">お問い合わせ</a><a href="about.html">運営者情報</a></nav><details><summary>利用条件・方針</summary><nav aria-label="利用条件・方針"><a href="service-terms.html">利用条件</a><a href="payment.html">お支払い方法</a><a href="privacy.html">プライバシーポリシー</a><a href="commercial.html">特定商取引法に基づく表記</a><a href="terms.html">利用規約</a><a href="ai-training-policy.html">AI学習資産利用方針</a></nav></details><small>© 空家ポケット</small></div></footer>'''
+          def simplify_navigation(s):
+              s,n=re.subn(r'<header\b[^>]*>.*?</header>',lambda _:header,s,count=1,flags=re.S)
+              assert n==1
+              s,n=re.subn(r'<footer\b[^>]*>.*?</footer>',lambda _:footer,s,count=1,flags=re.S)
+              assert n==1
+              s=re.sub(r'<div class="mobile-bar">.*?</div>','',s,flags=re.S)
+              return s
+          # Exactly one visual, one service sentence, one price line, one CTA.
+          top='''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>比較用プレビュー｜空家ポケット</title><link rel="stylesheet" href="preview.css"></head><body class="minimal-top"><header class="minimal-header"><a href="index.html" class="minimal-logo">空家ポケット</a></header><main class="minimal-main"><a class="minimal-report" href="report-sample.html" aria-label="写真付き現地確認報告書の見本を見る"><figure><div class="minimal-paper"><div class="minimal-report-title">現地確認報告書</div><div class="minimal-report-photos"><img src="assets/v2-stage1/media/report-front.webp" alt="見本：建物正面の外観" width="720" height="480"><img src="assets/v2-stage1/media/report-entry.webp" alt="見本：玄関周辺" width="720" height="480"></div></div><figcaption>報告見本（架空の物件・CG）</figcaption></figure></a><h1>空き家を見に行き、写真で報告。</h1><p class="minimal-price">青森市・むつ市｜1回<strong>3,480円</strong>（税込）</p><a class="hero-cta minimal-cta" href="request.html">現地確認を依頼する</a><p class="minimal-note">送信時の支払いなし</p></main><footer class="minimal-footer"><nav aria-label="必要な情報"><a href="about.html">運営者情報</a><a href="contact.html">お問い合わせ</a><a href="service-terms.html">利用条件</a><a href="privacy.html">プライバシーポリシー</a><a href="commercial.html">特定商取引法に基づく表記</a></nav></footer></body></html>'''
+          (root/'index.html').write_text(top)
+          for name in ('report-sample.html',)+core:
+              (root/name).write_text(simplify_navigation(sanitize(get(name).decode('utf-8'))))
+          # The request view is a read-only replica; no form submissions or personal information.
+          request=simplify_navigation(sanitize(get('request.html').decode('utf-8')))
+          request=re.sub(r'<form\b[^>]*>','<form inert aria-disabled="true">',request,flags=re.I)
+          request=re.sub(r'<(input|select|textarea|button)\b',r'<\1 disabled',request,flags=re.I)
+          request=request.replace('<main','<div class="preview-warning" role="note">確認用画面です。入力・送信・決済はできません。</div><main',1)
+          (root/'request.html').write_text(request)
+          (root/'navigation.html').write_text('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>比較用プレビュー</title><body style="font:16px sans-serif;padding:24px"><h1>今回はトップページの比較用です</h1><p>本番の他ページへの遷移は無効にしています。</p><p><a href="index.html">改善案に戻る</a></p><p><a href="before.html">変更前を見る</a></p></body></html>')
+          css="""/* Compact preview; unchanged baseline uses its original styles. */
+          .simple-wrap{width:min(100% - 32px,1120px);margin-inline:auto}
+          .simple-header{background:#fff;border-bottom:1px solid #e4e8e6;position:relative;z-index:5}
+          .simple-header-inner{display:flex;justify-content:space-between;align-items:center;min-height:62px;gap:12px}
+          .simple-logo{color:#183b32;font-size:21px;font-weight:700;letter-spacing:.01em;text-decoration:none}
+          .simple-menu{position:relative;font-size:14px}
+          .simple-menu summary{cursor:pointer;list-style:none;padding:12px 0;color:#263f37}
+          .simple-menu nav{position:absolute;right:0;top:100%;background:#fff;border:1px solid #dce4df;box-shadow:0 6px 20px #16372b14;padding:8px 16px;width:200px;display:grid}
+          .simple-menu nav a{padding:11px 0;color:#25483a;text-decoration:none;border-bottom:1px solid #edf0ee}
+          .simple-menu nav a:last-child{border:0}
+          .simple-footer{border-top:1px solid #e4e8e6;background:#f6f8f6;padding:18px 0;color:#53665d;font-size:12px}
+          .simple-footer nav{display:flex;flex-wrap:wrap;gap:8px 18px}
+          .simple-footer a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+          .simple-footer details{margin:10px 0;line-height:1.6}
+          .simple-footer details nav{padding:8px 0}
+          .simple-footer small{font-size:11px}
+          .review-note,.preview-warning{background:#f4f5f6;color:#374151;padding:10px 16px;font-size:12px;text-align:center;line-height:1.6}
+          .minimal-top{margin:0;background:#fff;color:#233c32;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif;line-height:1.5;min-height:100svh;display:flex;flex-direction:column;box-sizing:border-box}
+          .minimal-top *{box-sizing:border-box}
+          .minimal-header{padding:15px 20px;border-bottom:1px solid #edf0ee;text-align:center}
+          .minimal-logo{font-size:22px;font-weight:700;letter-spacing:.03em;color:#173c30;text-decoration:none}
+          .minimal-main{width:min(100% - 36px,580px);margin:0 auto;padding:22px 0 28px;text-align:center}
+          .minimal-report{display:block;text-decoration:none;color:inherit}
+          .minimal-report figure{margin:0}
+          .minimal-paper{border:1px solid #dce4df;border-radius:9px;background:#fff;padding:12px;box-shadow:0 5px 18px #173c3010}
+          .minimal-report-title{font-size:13px;font-weight:650;letter-spacing:.08em;margin:0 0 10px;text-align:left;border-bottom:1px solid #dce4df;padding-bottom:8px}
+          .minimal-report-photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+          .minimal-report-photos img{display:block;width:100%;height:clamp(105px,34vw,220px);object-fit:cover;border-radius:4px}
+          .minimal-report figcaption{font-size:11px;color:#58675e;text-align:right;margin:5px 0 0}
+          .minimal-main h1{font-size:clamp(21px,5.6vw,31px);font-weight:700;line-height:1.4;letter-spacing:-.035em;margin:18px 0 9px}
+          .minimal-price{display:flex;justify-content:center;align-items:baseline;flex-wrap:wrap;gap:0;margin:0 0 17px;font-size:clamp(13px,3.8vw,17px);white-space:nowrap}
+          .minimal-price strong{font-size:clamp(24px,7vw,35px);font-weight:750;letter-spacing:-.045em}
+          .minimal-cta{display:flex;align-items:center;justify-content:center;min-height:54px;background:#28634d;color:#fff;text-decoration:none;border-radius:8px;font-size:17px;font-weight:650;padding:12px 10px}
+          .minimal-note{font-size:12px;color:#58675e;margin:8px 0 0}
+          .minimal-footer{margin-top:auto;padding:17px 18px 20px;border-top:1px solid #edf0ee;color:#63736b}
+          .minimal-footer nav{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 15px;max-width:650px;margin:auto}
+          .minimal-footer a{font-size:11px;color:inherit;text-decoration:underline;text-underline-offset:2px}
+          @media(max-width:350px){.minimal-main{width:calc(100% - 28px);padding-top:14px}.minimal-header{padding:12px}.minimal-paper{padding:9px}.minimal-main h1{font-size:20px}.minimal-price{font-size:12px}.minimal-price strong{font-size:24px}}
+          @media(min-width:900px){.minimal-main{padding-top:34px;padding-bottom:36px}}
+          """
+          (root/'preview.css').write_text(css)
+          # No content changes to production. All forms in the preview are read-only.
+          for page in root.glob('*.html'):
+              if page.name=='index.html':continue
+              t=page.read_text()
+              t=re.sub(r'<form\b(?![^>]*\binert\b)([^>]*)>',r'<form inert aria-disabled="true"\1>',t,flags=re.I)
+              page.write_text(t)
+          # Download only existing static assets, with no browser-side requests to production.
+          assets=set()
+          for f in root.glob('*.html'):
+              txt=f.read_text()
+              assets.update(re.findall(r'(?:src|href)="(assets/[^"?#]+)"',txt))
+          for rel in sorted(assets):
+              assert re.fullmatch(r'assets/[A-Za-z0-9_./-]+',rel) and '..' not in rel
+              p=root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(get(rel))
+          assert not any('<script' in p.read_text().lower() for p in root.glob('*.html'))
+          assert marker==get('DEPLOYMENT.json'),'production changed during snapshot'
+          (root/'_headers').write_text("/*\n  X-Robots-Tag: noindex, nofollow, noarchive\n  Cache-Control: no-store\n  Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'; connect-src 'none'; frame-ancestors 'none'\n")
+          (root/'robots.txt').write_text('User-agent: *\nDisallow: /\n')
+          (root/'preview-marker.json').write_text(json.dumps({'previewOnly':True,'sourceProductionCommit':json.loads(marker)['overlayCommit'],'revision':'dot-review-20261208-r4','analytics':False,'payments':False}))
+          print('PREVIEW_BUILD_PASS',len(list(root.rglob('*'))),'assets',len(assets))
+          PY
+      - name: Validate smartphone preview
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          npm install --prefix "$RUNNER_TEMP/dot-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dot-preview >/tmp/dot-preview-http.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          sleep 1
+          node - <<'JS'
+          const {chromium}=require(process.env.RUNNER_TEMP+'/dot-qa/node_modules/playwright-core');
+          const assert=require('node:assert/strict');
+          (async()=>{const b=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox']});try{for(const viewport of [{width:320,height:640},{width:390,height:844},{width:768,height:1024},{width:1024,height:768},{width:1280,height:800}]){
+            const p=await b.newPage({viewport});
+            await p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:8765/')?r.continue():r.abort());
+            await p.goto('http://127.0.0.1:8765/',{waitUntil:'load'});
+            const button=await p.locator('.minimal-cta').boundingBox(),img=await p.locator('.minimal-report').boundingBox(),price=await p.locator('.minimal-price').boundingBox(),note=await p.locator('.minimal-note').boundingBox();
+            assert(button&&img&&price&&note);assert(note.y+note.height<=viewport.height,'CTA or note below screen '+JSON.stringify({button,note}));assert(img.y+img.height<=price.y,'report must precede price');
+            assert.equal(await p.locator('main h1').innerText(),'空き家を見に行き、写真で報告。');
+            assert.equal((await p.locator('.minimal-price').innerText()).replace(/\s/g,''),'青森市・むつ市｜1回3,480円（税込）');
+            assert.equal(await p.locator('.minimal-cta').innerText(),'現地確認を依頼する');
+            assert.equal(await p.locator('.minimal-note').innerText(),'送信時の支払いなし');
+            assert.equal(await p.locator('a[href="request.html"]').count(),1);
+            assert.equal(await p.locator('main figure').count(),1);
+            assert.equal(await p.locator('main img').count(),2);
+            assert.equal(await p.locator('main section,main nav,header nav,header details,footer details').count(),0);
+            assert.equal(await p.locator('footer a').count(),5);
+            assert(!/青森市のサービス案内|むつ市のサービス案内|相続した空き家|遠方の空き家|積雪時の空き家|サービス案内カード/.test(await p.locator('body').innerText()));
+            assert(await p.locator('main img').evaluateAll(nodes=>nodes.every(i=>i.complete&&i.naturalWidth>0)));
+            assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+            assert.equal(await p.locator('script').count(),0);
+            console.log('MINIMAL_TOP_PASS',viewport.width,JSON.stringify({photoBottom:Math.round(img.y+img.height),priceBottom:Math.round(price.y+price.height),buttonBottom:Math.round(button.y+button.height),noteBottom:Math.round(note.y+note.height),bodyChars:(await p.locator('main').innerText()).replace(/\s/g,'').length}));
+            await p.locator('.hero-cta').click();await p.waitForURL('**/request.html');
+            assert(await p.locator('form').first().getAttribute('inert')!==null);
+            console.log('DOT_PREVIEW_BROWSER_PASS',viewport.width,JSON.stringify(button));await p.close();
+          }}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - name: Check existing project and publish preview branch only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test "$PREVIEW_BRANCH" = dot-review-20261208
+          test "$PREVIEW_BRANCH" != main
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" -o "$RUNNER_TEMP/project.json"
+          jq -e --arg p "$PROJECT" '.success and .result.name==$p and .result.production_branch=="main" and .result.source==null and .result.canonical_deployment.deployment_trigger.metadata.commit_hash=="c607144c689c07ea22242029f1450c46e640083e"' "$RUNNER_TEMP/project.json" >/dev/null
+          npx --yes wrangler@4.119.0 pages deploy dot-preview --project-name "$PROJECT" --branch "$PREVIEW_BRANCH" --commit-hash "$GITHUB_SHA" --commit-message 'Dot review only, no production change'
+      - name: Verify public preview and untouched production
+        run: |
+          set -euo pipefail
+          URL=https://dot-review-20261208.akiya-pocket-aomori.pages.dev
+          for i in $(seq 1 12); do
+            if curl -fsSL --max-time 20 "$URL/preview-marker.json" -o "$RUNNER_TEMP/preview-marker.json" && cmp "$RUNNER_TEMP/preview-marker.json" dot-preview/preview-marker.json; then break; fi
+            sleep 3
+          done
+          cmp "$RUNNER_TEMP/preview-marker.json" dot-preview/preview-marker.json
+          for route in index.html before.html report-sample.html request.html service.html flow.html about.html contact.html faq.html payment.html commercial.html privacy.html service-terms.html terms.html ai-training-policy.html; do curl -fsSL --max-time 25 "$URL/$route" -o "$RUNNER_TEMP/preview-page"; cmp "$RUNNER_TEMP/preview-page" "dot-preview/$route"; echo "DOT_PREVIEW_ROUTE_PASS $route"; done
+          curl -fsS --max-time 20 "$ORIGIN/DEPLOYMENT.json" | jq -e '.overlayCommit=="c607144c689c07ea22242029f1450c46e640083e"' >/dev/null
+          echo "DOT_PREVIEW_PUBLIC_PASS $URL/ production unchanged"
