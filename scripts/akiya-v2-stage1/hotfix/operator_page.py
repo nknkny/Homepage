@@ -9,13 +9,16 @@ def improve_operator(root):
     css_rel='assets/v2-stage1/operator-r1.css'
     css=Path('scripts/akiya-v2-stage1/hotfix/operator-r1.css').read_bytes()
     (root/css_rel).write_bytes(css)
-    marker='2026-12-08-operator-r3'
+    marker='2026-12-08-operator-r4'
     labels=['屋号','代表者','所在地','電話番号','メールアドレス','受付時間','適格請求書発行事業者登録番号','登録年月日']
     if 'name="akiya-operator-revision" content="'+marker+'"' in old:
         # Repeat builds retain the verified operator content and stylesheet.
         result=old
         assert result.count('href="'+css_rel+'"')==1
         assert len(re.findall(r'<dt>[^<]+</dt>',re.search(r'<dl class="op-facts">.*?</dl>',result,re.S).group(0)))==8
+    elif 'name="akiya-operator-revision" content="2026-12-08-operator-r3"' in old:
+        result,n=re.subn(r'(name="akiya-operator-revision" content=")2026-12-08-operator-r3(")',lambda m:m.group(1)+marker+m.group(2),old)
+        assert n==1
     elif 'name="akiya-operator-revision" content="2026-12-08-operator-r2"' in old:
         result,n=re.subn(r'(name="akiya-operator-revision" content=")2026-12-08-operator-r2(")',lambda m:m.group(1)+marker+m.group(2),old)
         assert n==1
@@ -62,7 +65,20 @@ def improve_operator(root):
         before=Links();before.feed(old);after=Links();after.feed(result)
         assert set(before.links)<=set(after.links),'existing link removed'
     panel=re.search(r'<dl class="op-facts">.*?</dl>',result,re.S)
-    assert panel and re.findall(r'<dt>([^<]+)</dt>',panel.group(0))==labels
+    assert panel
+    # Relabel only the existing name; never alter the published business identity.
+    actual=re.findall(r'<dt>([^<]+)</dt>',panel.group(0))
+    public_labels=['事業名']+labels[1:]
+    if actual==labels:
+        updated,n=re.subn(r'<dt>屋号</dt>','<dt>事業名</dt>',panel.group(0))
+        assert n==1
+        result=result[:panel.start()]+updated+result[panel.end():]
+    else:
+        assert actual==public_labels
+    panel=re.search(r'<dl class="op-facts">.*?</dl>',result,re.S)
+    assert re.findall(r'<dt>([^<]+)</dt>',panel.group(0))==public_labels
+    assert '<dt>事業名</dt><dd>空家ポケット</dd>' in panel.group(0)
+    assert 'Caol' not in panel.group(0)
     assert '事業形態' not in result
     assert len(re.findall(r'<h1\b',result))==1
     p.write_text(result,encoding='utf-8')
