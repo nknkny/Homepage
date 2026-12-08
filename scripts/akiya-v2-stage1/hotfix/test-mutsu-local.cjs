@@ -33,6 +33,10 @@ const {chromium}=require(process.env.RUNNER_TEMP+'/mutsu-qa/node_modules/playwri
   await opLink.click();await p.waitForURL('**/about.html');
   assert.equal(await p.locator('h1').innerText(),'運営者情報');
   assert.equal(await p.locator('.op-facts dt').count(),8);
+  assert.equal(await p.locator('.op-facts dt').first().innerText(),'事業名');
+  assert.equal(await p.locator('.op-facts dd').first().innerText(),'空家ポケット');
+  assert(!(await p.locator('.op-facts').innerText()).includes('Caol'));
+  console.log('OPERATOR_BUSINESS_NAME_PASS',viewport.width);
   assert(!(await p.locator('main').innerText()).includes('事業形態'));
   assert((await p.locator('.op-facts').innerText()).includes('名久井 海里'));
   assert.equal(await p.locator('.op-service').getAttribute('open'),null);
