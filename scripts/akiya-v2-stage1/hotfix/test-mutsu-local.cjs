@@ -27,6 +27,22 @@ const {chromium}=require(process.env.RUNNER_TEMP+'/mutsu-qa/node_modules/playwri
   await p.waitForURL('**/request.html');await p.locator('#requestForm').waitFor({state:'visible'});
   assert.equal(errors.length,0,JSON.stringify(errors));
   console.log('MUTSU_LOCAL_BROWSER_PASS',viewport.width,'request route, canonical, visible CTA, no overflow or JS errors');
+  await p.goto('http://127.0.0.1:8765/mutsu-city.html',{waitUntil:'load'});
+  const opLink=p.locator('.ml-hero a[href="about.html"]');
+  assert.equal(await opLink.count(),1);
+  await opLink.click();await p.waitForURL('**/about.html');
+  assert.equal(await p.locator('h1').innerText(),'運営者情報');
+  assert.equal(await p.locator('.op-facts dt').count(),9);
+  assert((await p.locator('.op-facts').innerText()).includes('名久井 海里'));
+  assert.equal(await p.locator('.op-service').getAttribute('open'),null);
+  const identity=await p.locator('.op-facts>div').nth(1).boundingBox();
+  assert(identity.y+identity.height<=viewport.height,'representative below fold');
+  assert(await p.locator('.op-facts a[href^="tel:"]').isVisible());
+  assert(await p.locator('.op-facts a[href^="mailto:"]').isVisible());
+  assert(await p.locator('.op-actions a[href="commercial.html"]').isVisible());
+  const ow=await p.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));assert(ow.scroll<=ow.client+1,'operator overflow');
+  assert.equal(errors.length,0,JSON.stringify(errors));
+  console.log('OPERATOR_BROWSER_PASS',viewport.width,'9 fields, first-screen representative, contact and legal links, no overflow');
   await ctx.close();
  }
  }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,0 +1,17 @@
+/* Scoped operator information page, no changes to purchase or other pages. */
+#main-content.op-page{width:100%;max-width:none;margin:0;padding:0;color:#25313d;line-height:1.65}
+.op-page .op-heading{background:#f3f5f7;padding:26px 0}
+#main-content.op-page h1{font-size:clamp(28px,3vw,38px);margin:0 0 5px;color:#25313d}
+#main-content.op-page .op-heading p{margin:0;color:#53616d;font-size:14px}
+.op-page .op-content{max-width:860px;padding:24px 0 45px}
+.op-page .op-facts{margin:0;border:1px solid #dce2e7;border-radius:8px;overflow:hidden;background:#fff}
+.op-page .op-facts>div{display:grid;grid-template-columns:minmax(155px,29%) minmax(0,1fr);border-bottom:1px solid #dce2e7}
+.op-page .op-facts>div:last-child{border-bottom:0}
+.op-page .op-facts dt,.op-page .op-facts dd{padding:11px 15px;margin:0;overflow-wrap:anywhere;font-size:15px}
+.op-page .op-facts dt{font-weight:700;background:#f3f5f7;color:#25313d}
+.op-page .op-facts dd{color:#25313d}
+.op-page .op-facts>div:nth-child(2) dd{font-weight:700;font-size:18px}
+.op-page .op-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
+#main-content.op-page .op-service{margin-top:30px;border:1px solid #dce2e7;border-radius:8px;padding:12px 16px}
+.op-page .op-service>summary{font-weight:700;cursor:pointer;min-height:44px;padding:10px 0}
+@media(max-width:600px){.op-page .op-heading{padding:18px 0}.op-page .op-content{padding:16px 0 28px}.op-page .op-facts>div{grid-template-columns:minmax(96px,32%) minmax(0,1fr)}.op-page .op-facts dt,.op-page .op-facts dd{padding:9px 10px;font-size:14px}.op-page .op-facts>div:nth-child(2) dd{font-size:16px}.op-page .op-actions>a{width:100%}}
