@@ -1,0 +1,29 @@
+name: Akiya Acquisition Release Readiness 20261208
+on:
+  push:
+    branches: ['qa/akiya-acquisition-validation-20261208']
+    paths: ['.github/workflows/akiya-acquisition-release-readiness-20261208.yml']
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing Pages project configuration only
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo 'READINESS_BLOCKED: existing scoped Pages credential unavailable'
+            exit 1
+          fi
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/akiya-pocket-aomori"
+          curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project.json"
+          jq -e '.success==true and .result.name=="akiya-pocket-aomori" and .result.subdomain=="akiya-pocket-aomori.pages.dev" and .result.production_branch=="main" and (.result.canonical_deployment.id|type=="string")' "$RUNNER_TEMP/project.json" >/dev/null
+          jq '{project_identity_ok:true,source_type:(.result.source.type // "direct_upload"),automatic_production:(.result.source.config.production_deployments_enabled // false),preview_setting:(.result.source.config.preview_deployment_setting // "not_configured"),canonical_commit:(.result.canonical_deployment.deployment_trigger.metadata.commit_hash // "unknown"),deployment_id:.result.canonical_deployment.id}' "$RUNNER_TEMP/project.json"
+          rm -f "$RUNNER_TEMP/project.json"
+          echo 'READINESS_READ_ONLY_PASS'
