@@ -3,11 +3,11 @@ import re,json,os,shutil,hashlib
 from html.parser import HTMLParser
 root=Path("dist")
 src=Path("scripts/akiya-v2-stage1/hotfix")
-revision="2026-12-07-acceptance-r1"
+revision="2026-12-08-acquisition-r3"
 marker=json.loads((root/"DEPLOYMENT.json").read_text())
 assert marker["designRevision"]=="2026-12-06-v2-all-pages" and marker["v2PageCount"]==43
 # Keep old immutable assets intact; publish fresh URLs for each repaired asset.
-assets={"analytics.js":"assets/site-acceptance-r1.js","guest-request.js":"assets/pages/guest-request-acceptance-r1.js","guest-payment-success.js":"assets/pages/guest-payment-success-acceptance-r1.js","compat.css":"assets/v2-stage1/compat-acceptance-r1.css"}
+assets={"analytics.js":"assets/site-acquisition-r3.js","guest-request.js":"assets/pages/guest-request-acceptance-r1.js","guest-payment-success.js":"assets/pages/guest-payment-success-acceptance-r1.js","compat.css":"assets/v2-stage1/compat-acceptance-r1.css"}
 for name,rel in assets.items():
     shutil.copyfile(src/name,root/rel)
 class Inv(HTMLParser):
