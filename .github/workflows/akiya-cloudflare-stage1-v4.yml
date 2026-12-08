@@ -413,6 +413,7 @@ jobs:
           python3 scripts/akiya-v2-stage1/apply.py
           for file in scripts/akiya-v2-stage1/hotfix/*.js; do node --check "$file"; done
           python3 scripts/akiya-v2-stage1/hotfix/apply.py
+          python3 scripts/akiya-v2-stage1/hotfix/mutsu.py
           curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$project_url" -o "$RUNNER_TEMP/cf-recheck.json"
           jq -e --arg old "$previous" '.success==true and .result.canonical_deployment.id==$old' "$RUNNER_TEMP/cf-recheck.json" >/dev/null
 
@@ -458,7 +459,7 @@ jobs:
           for attempt in $(seq 1 18); do
             marker="$RUNNER_TEMP/deployment-$attempt.json"
             if curl -fsSL --max-time 20 "$ORIGIN/DEPLOYMENT.json?v=$GITHUB_RUN_ID-$attempt" -o "$marker" \
-              && jq -e --arg o "$ORIGIN" --arg s "$SOURCE_SHA" '.canonicalOrigin==$o and .build=="2026-08-31-acquisition-r3" and .sourceSha==$s and .designRevision=="2026-12-06-v2-all-pages" and .repairRevision=="2026-12-08-acquisition-r3" and .repairPageCount==43' "$marker" >/dev/null; then
+              && jq -e --arg o "$ORIGIN" --arg s "$SOURCE_SHA" '.canonicalOrigin==$o and .build=="2026-08-31-acquisition-r3" and .sourceSha==$s and .designRevision=="2026-12-06-v2-all-pages" and .repairRevision=="2026-12-08-acquisition-r3" and .repairPageCount==43 and .customerPageCount==44 and .acquisitionRoutes==["mutsu-city.html"]' "$marker" >/dev/null; then
               matched=1; break
             fi
             if [ "$MODE" = 'verify-only' ]; then break; fi

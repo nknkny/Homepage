@@ -37,7 +37,7 @@ existing=[p for p in root.rglob("*") if p.is_file() and p.relative_to(root).as_p
 # repository versions. All other files retain strict byte parity; any new drift
 # or hash mismatch blocks the build. These are staging copies only.
 known_live_overrides={
-    "sitemap.xml":"9551194a495a472675312016b445c932f99fffaf69dd0f1b64ff99b5a3c1547d",
+    "sitemap.xml":("9551194a495a472675312016b445c932f99fffaf69dd0f1b64ff99b5a3c1547d","8c0514d5bbd2659d0f65e56d7e253d42e0082a4fa2667f9b7f1b0d8833b1ac4b"),
     "assets/site.js":"761af1ad7487d33fc0a60265dca78828b548043b729083bdae02df641e349a25",
     "assets/home-r5.css":"38c847306d65e0f5759aed6fd5b62ce3b9514b01ef8b3eac03e46a9ce156a4d2",
 }
@@ -46,7 +46,9 @@ def parity(p):
     try:
         live_bytes=get(rel)
         if rel in known_live_overrides:
-            if hashlib.sha256(live_bytes).hexdigest()!=known_live_overrides[rel]:
+            allowed=known_live_overrides[rel]
+            if isinstance(allowed,str):allowed=(allowed,)
+            if hashlib.sha256(live_bytes).hexdigest() not in allowed:
                 print("REFUSE LIVE_OVERRIDE_CHANGED",rel)
                 return rel,False
             p.write_bytes(live_bytes)
