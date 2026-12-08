@@ -36,6 +36,11 @@ const {chromium}=require(process.env.RUNNER_TEMP+'/mutsu-qa/node_modules/playwri
   assert(!(await p.locator('main').innerText()).includes('事業形態'));
   assert((await p.locator('.op-facts').innerText()).includes('名久井 海里'));
   assert.equal(await p.locator('.op-service').getAttribute('open'),null);
+  const styles=await p.locator('.op-facts dd').evaluateAll(nodes=>nodes.map(n=>{const s=getComputedStyle(n);return {weight:s.fontWeight,size:s.fontSize}}));
+  assert.equal(styles.length,8);
+  assert.equal(styles[1].weight,'400');
+  assert(styles.every(s=>s.weight===styles[1].weight&&s.size===styles[1].size),'operator typography differs');
+  console.log('OPERATOR_UNIFORM_TYPE_PASS',viewport.width,JSON.stringify(styles[1]));
   const identity=await p.locator('.op-facts>div').nth(1).boundingBox();
   assert(identity.y+identity.height<=viewport.height,'representative below fold');
   assert(await p.locator('.op-facts a[href^="tel:"]').isVisible());
