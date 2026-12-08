@@ -33,9 +33,25 @@ assert len(contract)==marker["urlContractCount"]==43, "REFUSE URL contract misma
 for rel in contract: assert (root/rel).is_file(), "REFUSE missing route "+rel
 skip={"_headers","_redirects","DEPLOYMENT.json"}
 existing=[p for p in root.rglob("*") if p.is_file() and p.relative_to(root).as_posix() not in skip and not (p.parent==root and p.suffix==".html")]
+# Three reviewed historical differences: preserve the exact live bytes, not the
+# repository versions. All other files retain strict byte parity; any new drift
+# or hash mismatch blocks the build. These are staging copies only.
+known_live_overrides={
+    "sitemap.xml":"9551194a495a472675312016b445c932f99fffaf69dd0f1b64ff99b5a3c1547d",
+    "assets/site.js":"761af1ad7487d33fc0a60265dca78828b548043b729083bdae02df641e349a25",
+    "assets/home-r5.css":"38c847306d65e0f5759aed6fd5b62ce3b9514b01ef8b3eac03e46a9ce156a4d2",
+}
 def parity(p):
     rel=p.relative_to(root).as_posix()
-    try: return rel,get(rel)==p.read_bytes()
+    try:
+        live_bytes=get(rel)
+        if rel in known_live_overrides:
+            if hashlib.sha256(live_bytes).hexdigest()!=known_live_overrides[rel]:
+                print("REFUSE LIVE_OVERRIDE_CHANGED",rel)
+                return rel,False
+            p.write_bytes(live_bytes)
+            print("PRESERVED_VERIFIED_LIVE_ASSET",rel)
+        return rel,live_bytes==p.read_bytes()
     except Exception as e: print("PRE_FLIGHT_FETCH_FAILED",rel,type(e).__name__);return rel,False
 with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool: result=list(pool.map(parity,existing))
 bad=[rel for rel,ok in result if not ok]
