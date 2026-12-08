@@ -68,6 +68,19 @@ jobs:
           assert 'assets/pages/guest-checkout.js' in (root/'checkout.html').read_text()
           print('ISOLATED_FULL_BUILD_PASS',len(pages),tracked)
           PY
+          python3 scripts/akiya-v2-stage1/hotfix/mutsu.py
           git diff --exit-code -- akiya-pocket
+      - name: Validate new local landing page rendering
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome=$(command -v google-chrome || command -v chromium)
+          export CHROME_BIN="$chrome"
+          npm install --prefix "$RUNNER_TEMP/mutsu-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/local-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 10); do if curl -fsS http://127.0.0.1:8765/mutsu-city.html >/dev/null; then break; fi; sleep 1; done
+          node scripts/akiya-v2-stage1/hotfix/test-mutsu-local.cjs
       - name: Explicit no-write declaration
         run: echo 'Validation only. No deployment, no issue comments, no IndexNow, no payment, no artifact upload.'
