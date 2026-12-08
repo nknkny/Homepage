@@ -39,7 +39,12 @@ const {chromium}=require(process.env.RUNNER_TEMP+'/mutsu-qa/node_modules/playwri
   console.log('OPERATOR_BUSINESS_NAME_PASS',viewport.width);
   assert(!(await p.locator('main').innerText()).includes('事業形態'));
   assert((await p.locator('.op-facts').innerText()).includes('名久井 海里'));
-  assert.equal(await p.locator('.op-service').getAttribute('open'),null);
+  assert.equal(await p.locator('.op-service').count(),0);
+  assert.equal(await p.locator('main a[href="request.html"]').count(),0);
+  assert.equal(await p.locator('header a[href="request.html"]').count(),0);
+  assert.equal(await p.locator('.mobile-bar').count(),0);
+  assert(!(await p.locator('main').innerText()).includes('3,480'));
+  console.log('OPERATOR_PURPOSE_PASS',viewport.width);
   const styles=await p.locator('.op-facts dd').evaluateAll(nodes=>nodes.map(n=>{const s=getComputedStyle(n);return {weight:s.fontWeight,size:s.fontSize}}));
   assert.equal(styles.length,8);
   assert.equal(styles[1].weight,'400');
@@ -53,6 +58,15 @@ const {chromium}=require(process.env.RUNNER_TEMP+'/mutsu-qa/node_modules/playwri
   const ow=await p.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));assert(ow.scroll<=ow.client+1,'operator overflow');
   assert.equal(errors.length,0,JSON.stringify(errors));
   console.log('OPERATOR_BROWSER_PASS',viewport.width,'8 fields, first-screen representative, contact and legal links, no overflow');
+  await p.goto('http://127.0.0.1:8765/newsletter-unsubscribe.html',{waitUntil:'load'});
+  assert.equal(await p.locator('main a[href="request.html"]').count(),0);
+  assert.equal(await p.locator('header a[href="request.html"]').count(),0);
+  assert(await p.locator('main a[href="member-login.html"]').isVisible());
+  assert(await p.locator('main a[href^="mailto:"]').isVisible());
+  await p.locator('main a[href="member-login.html"]').click();
+  await p.waitForURL('**/member-login.html');
+  assert(await p.locator('main input[type="password"]').isVisible());
+  console.log('UNSUBSCRIBE_PURPOSE_PASS',viewport.width);
   await ctx.close();
  }
  }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
