@@ -1,0 +1,216 @@
+name: Akiya Dot review preview R6 20261208
+on:
+  push:
+    branches: ['qa/akiya-acquisition-validation-20261208']
+    paths: ['.github/workflows/akiya-dot-preview-r6-20261208.yml']
+permissions:
+  contents: read
+jobs:
+  preview-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      PROJECT: akiya-pocket-aomori
+      PREVIEW_BRANCH: dot-review-20261208
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build a read-only comparison preview from current published pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import urllib.request, urllib.parse, json, re, html, hashlib
+          origin='https://akiya-pocket-aomori.pages.dev'
+          root=Path('dot-preview')
+          root.mkdir()
+          def get(path):
+              req=urllib.request.Request(origin+'/'+path,headers={'User-Agent':'AkiyaPreviewBuilder/1.0'})
+              with urllib.request.urlopen(req,timeout=30) as r:return r.read()
+          marker=get('DEPLOYMENT.json')
+          assert json.loads(marker)['overlayCommit']=='c607144c689c07ea22242029f1450c46e640083e'
+          raw=get('index.html').decode('utf-8')
+          assert 'hero-heading' in raw and 'hero-summary' in raw and 'hero-media' in raw
+          core=('service.html','flow.html','about.html','contact.html','faq.html','payment.html','commercial.html','privacy.html','service-terms.html','terms.html','ai-training-policy.html')
+          def sanitize(s):
+              s=re.sub(r'<script\b[^>]*>.*?</script>','',s,flags=re.S|re.I)
+              s=re.sub(r'<meta\b[^>]*(?:google-site-verification|name="robots"|property="og:[^"]*"|name="twitter:[^"]*")[^>]*>','',s,flags=re.I)
+              s=re.sub(r'<link\b[^>]*rel="canonical"[^>]*>','',s,flags=re.I)
+              s=s.replace('</head>','<meta name="robots" content="noindex,nofollow,noarchive"><link rel="stylesheet" href="preview.css"></head>',1)
+              s=re.sub(r'<title>.*?</title>',lambda m:'<title>比較用プレビュー｜'+m.group()[7:-8]+'</title>',s,flags=re.S)
+              def link(m):
+                  href=m.group(1)
+                  u=urllib.parse.urlsplit(href)
+                  if href.startswith('#'):return m.group()
+                  if not u.scheme and not u.netloc and u.path in ('index.html','report-sample.html','request.html','preview.css')+core:return 'href="'+u.path+'"'
+                  if not u.scheme and not u.netloc and u.path in ('','/'):return 'href="index.html"'
+                  return 'href="navigation.html"'
+              # Only modify anchor links, not stylesheets.
+              s=re.sub(r'<a\b[^>]*>',lambda m:re.sub(r'href="([^"]+)"',link,m.group()),s)
+              s=s.replace('</body>','<aside class="review-note">Dot確認用・非本番プレビュー。依頼送信・決済・アクセス計測は無効です。<a href="index.html">改善案</a> ｜ <a href="before.html">変更前</a></aside></body>')
+              return s
+          before=sanitize(raw)
+          (root/'before.html').write_text(before)
+          # Retain the real production layout, header, footer, typography and button classes.
+          top=before
+          top,n=re.subn(r'<aside class="review-note">.*?</aside>','',top,flags=re.S)
+          assert n==1
+          def edit_header(m):
+              h=m.group()
+              h,n=re.subn(r'<nav\b[^>]*class="desktop-nav"[^>]*>.*?</nav>','',h,flags=re.S)
+              assert n==1
+              h,n=re.subn(r'<details class="mobile-menu">.*?</details>','',h,flags=re.S)
+              assert n==1
+              return h
+          top,n=re.subn(r'<header\b[^>]*>.*?</header>',edit_header,top,count=1,flags=re.S)
+          assert n==1
+          # Same hero structure and existing styles; delete everything after the hero.
+          h=re.search(r'<section\b[^>]*class="home-hero"[^>]*>.*?</section>',top,re.S)
+          assert h
+          hero=h.group()
+          hero,n=re.subn(r'<p class="hero-category">.*?</p>','',hero,count=1,flags=re.S);assert n==1
+          hero,n=re.subn(r'(<h1 id="home-title">).*?</h1>',r'\1空き家を見に行き、<br>写真で報告。</h1>',hero,count=1,flags=re.S);assert n==1
+          visual='''<figure class="hero-media"><a class="report-visual-link" href="report-sample.html" aria-label="写真付き現地確認報告書の見本を見る"><div class="report-visual"><p>現地確認報告書</p><div class="report-photos"><img src="assets/v2-stage1/media/report-front.webp" alt="報告見本：建物正面" width="720" height="480"><img src="assets/v2-stage1/media/report-entry.webp" alt="報告見本：玄関周辺" width="720" height="480"></div></div></a><figcaption>報告見本（架空の物件・CG）</figcaption></figure>'''
+          hero,n=re.subn(r'<figure class="hero-media">.*?</figure>',lambda _:visual,hero,count=1,flags=re.S);assert n==1
+          hero,n=re.subn(r'<p class="hero-area">.*?</p>','',hero,count=1,flags=re.S);assert n==1
+          hero,n=re.subn(r'<p class="hero-price">.*?</p>','<p class="hero-price">青森市・むつ市｜1回<strong>3,480<span>円</span></strong><span>（税込）</span></p>',hero,count=1,flags=re.S);assert n==1
+          hero,n=re.subn(r'<p class="hero-conditions">.*?</p>','',hero,count=1,flags=re.S);assert n==1
+          hero,n=re.subn(r'(<a class="button hero-cta"[^>]*>.*?</a>)',r'\1<p class="hero-conditions">送信時の支払いなし</p>',hero,count=1,flags=re.S);assert n==1
+          top,n=re.subn(r'(<main\b[^>]*>).*?(</main>)',lambda m:m.group(1)+hero+m.group(2),top,count=1,flags=re.S);assert n==1
+          def edit_footer(m):
+              t=m.group()
+              t,n=re.subn(r'<div class="footer-identity">.*?</div>','',t,count=1,flags=re.S);assert n==1
+              t,n=re.subn(r'(<nav\b[^>]*class="footer-nav"[^>]*>).*?(</nav>)',lambda x:x.group(1)+'<a href="about.html">運営者情報</a><a href="contact.html">お問い合わせ</a>'+x.group(2),t,count=1,flags=re.S);assert n==1
+              allowed={'about.html','contact.html','service-terms.html','privacy.html','commercial.html'}
+              def keep_link(a):
+                  href=re.search(r'href="([^"]+)"',a.group())
+                  return a.group() if href and href.group(1) in allowed else ''
+              t=re.sub(r'<a\b[^>]*>.*?</a>',keep_link,t,flags=re.S)
+              assert len(re.findall(r'<a\b',t))==5
+              return t
+          top,n=re.subn(r'<footer\b[^>]*>.*?</footer>',edit_footer,top,count=1,flags=re.S);assert n==1
+          top,n=re.subn(r'<div class="mobile-bar">.*?</div>','',top,flags=re.S)
+          top=top.replace('<body class="home">','<body class="home deletion-preview">',1)
+          assert 'deletion-preview' in top
+          (root/'index.html').write_text(top)
+          for name in ('report-sample.html',)+core:
+              (root/name).write_text(sanitize(get(name).decode('utf-8')))
+          # The request view is a read-only replica; no form submissions or personal information.
+          request=sanitize(get('request.html').decode('utf-8'))
+          request=re.sub(r'<form\b[^>]*>','<form inert aria-disabled="true">',request,flags=re.I)
+          request=re.sub(r'<(input|select|textarea|button)\b',r'<\1 disabled',request,flags=re.I)
+          request=request.replace('<main','<div class="preview-warning" role="note">確認用画面です。入力・送信・決済はできません。</div><main',1)
+          (root/'request.html').write_text(request)
+          (root/'navigation.html').write_text('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>比較用プレビュー</title><body style="font:16px sans-serif;padding:24px"><h1>今回はトップページの比較用です</h1><p>本番の他ページへの遷移は無効にしています。</p><p><a href="index.html">改善案に戻る</a></p><p><a href="before.html">変更前を見る</a></p></body></html>')
+          css="""/* Keep the original production CSS; change only dimensions and spacing of the reduced content. */
+          .review-note,.preview-warning{background:var(--subtle,#f3f5f7);color:var(--muted,#53616d);padding:10px 16px;font-size:12px;text-align:center;line-height:1.6}
+          .deletion-preview .report-visual-link{display:block;text-decoration:none;color:inherit}
+          .deletion-preview .report-visual{border:1px solid var(--line);background:var(--paper);padding:12px}
+          .deletion-preview .report-visual>p{font-weight:700;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:9px}
+          .deletion-preview .report-photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+          .deletion-preview .report-photos img{display:block;width:100%;height:clamp(110px,20vw,235px);object-fit:cover}
+          .deletion-preview .hero-price{column-gap:4px}
+          .deletion-preview .hero-conditions{margin-top:6px}
+          .deletion-preview .footer-main{display:block;padding-bottom:6px}
+          .deletion-preview .footer-nav{display:flex;max-width:none;gap:0 18px}
+          .deletion-preview .site-footer{padding-top:12px}
+          .deletion-preview .footer-nav a,.deletion-preview .footer-legal a{font-size:12px;min-height:36px}
+          @media(max-width:850px){
+          .deletion-preview .hero-grid{padding-block:18px 24px;row-gap:12px}
+          .deletion-preview .report-photos img{height:clamp(110px,33vw,180px)}
+          .deletion-preview .hero-cta{margin-top:12px}
+          }
+          """
+          (root/'preview.css').write_text(css)
+          # No content changes to production. All forms in the preview are read-only.
+          for page in root.glob('*.html'):
+              if page.name=='index.html':continue
+              t=page.read_text()
+              t=re.sub(r'<form\b(?![^>]*\binert\b)([^>]*)>',r'<form inert aria-disabled="true"\1>',t,flags=re.I)
+              page.write_text(t)
+          # Download only existing static assets, with no browser-side requests to production.
+          assets=set()
+          for f in root.glob('*.html'):
+              txt=f.read_text()
+              assets.update(re.findall(r'(?:src|href)="(assets/[^"?#]+)"',txt))
+          for rel in sorted(assets):
+              assert re.fullmatch(r'assets/[A-Za-z0-9_./-]+',rel) and '..' not in rel
+              p=root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(get(rel))
+          assert not any('<script' in p.read_text().lower() for p in root.glob('*.html'))
+          assert marker==get('DEPLOYMENT.json'),'production changed during snapshot'
+          (root/'_headers').write_text("/*\n  X-Robots-Tag: noindex, nofollow, noarchive\n  Cache-Control: no-store\n  Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'; connect-src 'none'; frame-ancestors 'none'\n")
+          (root/'robots.txt').write_text('User-agent: *\nDisallow: /\n')
+          (root/'preview-marker.json').write_text(json.dumps({'previewOnly':True,'sourceProductionCommit':json.loads(marker)['overlayCommit'],'revision':'dot-review-20261208-r6','analytics':False,'payments':False}))
+          print('PREVIEW_BUILD_PASS',len(list(root.rglob('*'))),'assets',len(assets))
+          PY
+      - name: Validate smartphone preview
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          npm install --prefix "$RUNNER_TEMP/dot-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dot-preview >/tmp/dot-preview-http.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          sleep 1
+          node - <<'JS'
+          const {chromium}=require(process.env.RUNNER_TEMP+'/dot-qa/node_modules/playwright-core');
+          const assert=require('node:assert/strict');
+          (async()=>{const b=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox']});try{for(const viewport of [{width:320,height:640},{width:390,height:844},{width:768,height:1024},{width:1024,height:768},{width:1280,height:800}]){
+            const p=await b.newPage({viewport});
+            await p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:8765/')?r.continue():r.abort());
+            await p.goto('http://127.0.0.1:8765/',{waitUntil:'load'});
+            // Compare computed original colors, typography and button geometry against the unchanged source.
+            const baseline=await b.newPage({viewport});await baseline.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:8765/')?r.continue():r.abort());
+            await baseline.goto('http://127.0.0.1:8765/before.html',{waitUntil:'load'});
+            const style=(p,sel)=>p.locator(sel).first().evaluate(e=>{const c=getComputedStyle(e);return Object.fromEntries(['color','backgroundColor','fontFamily','fontSize','fontWeight','borderRadius','borderColor'].map(k=>[k,c[k]]))});
+            for(const sel of ['.wordmark','.hero-heading h1','.hero-cta','.home-hero','.site-header','.site-footer']){
+              assert.deepEqual(await style(p,sel),await style(baseline,sel),'original style changed '+sel);
+            }
+            await baseline.close();
+            const button=await p.locator('.hero-cta').boundingBox(),img=await p.locator('.hero-media').boundingBox(),price=await p.locator('.hero-price').boundingBox(),note=await p.locator('.hero-conditions').boundingBox();
+            assert(button&&img&&price&&note);assert(note.y+note.height<=viewport.height,'CTA or note below screen '+JSON.stringify({button,note}));if(viewport.width<=850)assert(img.y+img.height<=price.y,'report must precede price');
+            assert.equal((await p.locator('main h1').innerText()).replace(/\s/g,''),'空き家を見に行き、写真で報告。');
+            assert.equal((await p.locator('.hero-price').innerText()).replace(/\s/g,''),'青森市・むつ市｜1回3,480円（税込）');
+            assert.equal((await p.locator('.hero-cta').innerText()).replace(/[\s→]/g,''),'現地確認を依頼する');
+            assert.equal(await p.locator('.hero-conditions').innerText(),'送信時の支払いなし');
+            assert.equal(await p.locator('a[href="request.html"]').count(),1);
+            assert.equal(await p.locator('main figure').count(),1);
+            assert.equal(await p.locator('main img').count(),2);
+            assert.equal(await p.locator('main section').count(),1);
+            assert.equal(await p.locator('main nav,header nav,header details,footer details,.review-note').count(),0);
+            assert.equal(await p.locator('footer a').count(),5);
+            assert(!/青森市のサービス案内|むつ市のサービス案内|相続した空き家|遠方の空き家|積雪時の空き家/.test(await p.locator('body').innerText()));
+            assert(await p.locator('main img').evaluateAll(nodes=>nodes.every(i=>i.complete&&i.naturalWidth>0)));
+            assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+            assert.equal(await p.locator('script').count(),0);
+            console.log('ORIGINAL_DESIGN_PASS',viewport.width,JSON.stringify({buttonBottom:Math.round(button.y+button.height),noteBottom:Math.round(note.y+note.height),bodyChars:(await p.locator('main').innerText()).replace(/\s/g,'').length}));
+            await p.locator('.hero-cta').click();await p.waitForURL('**/request.html');
+            assert(await p.locator('form').first().getAttribute('inert')!==null);
+            console.log('DOT_PREVIEW_BROWSER_PASS',viewport.width,JSON.stringify(button));await p.close();
+          }}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - name: Check existing project and publish preview branch only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test "$PREVIEW_BRANCH" = dot-review-20261208
+          test "$PREVIEW_BRANCH" != main
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" -o "$RUNNER_TEMP/project.json"
+          jq -e --arg p "$PROJECT" '.success and .result.name==$p and .result.production_branch=="main" and .result.source==null and .result.canonical_deployment.deployment_trigger.metadata.commit_hash=="c607144c689c07ea22242029f1450c46e640083e"' "$RUNNER_TEMP/project.json" >/dev/null
+          npx --yes wrangler@4.119.0 pages deploy dot-preview --project-name "$PROJECT" --branch "$PREVIEW_BRANCH" --commit-hash "$GITHUB_SHA" --commit-message 'Dot review only, no production change'
+      - name: Verify public preview and untouched production
+        run: |
+          set -euo pipefail
+          URL=https://dot-review-20261208.akiya-pocket-aomori.pages.dev
+          for i in $(seq 1 12); do
+            if curl -fsSL --max-time 20 "$URL/preview-marker.json" -o "$RUNNER_TEMP/preview-marker.json" && cmp "$RUNNER_TEMP/preview-marker.json" dot-preview/preview-marker.json; then break; fi
+            sleep 3
+          done
+          cmp "$RUNNER_TEMP/preview-marker.json" dot-preview/preview-marker.json
+          for route in index.html before.html report-sample.html request.html service.html flow.html about.html contact.html faq.html payment.html commercial.html privacy.html service-terms.html terms.html ai-training-policy.html; do curl -fsSL --max-time 25 "$URL/$route" -o "$RUNNER_TEMP/preview-page"; cmp "$RUNNER_TEMP/preview-page" "dot-preview/$route"; echo "DOT_PREVIEW_ROUTE_PASS $route"; done
+          curl -fsS --max-time 20 "$ORIGIN/DEPLOYMENT.json" | jq -e '.overlayCommit=="c607144c689c07ea22242029f1450c46e640083e"' >/dev/null
+          echo "DOT_PREVIEW_PUBLIC_PASS $URL/ production unchanged"
