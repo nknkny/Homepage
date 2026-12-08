@@ -32,7 +32,11 @@ schema={"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"む
 page=replace_once(r'<script type="application/ld\+json">.*?</script>','<script type="application/ld+json">'+json.dumps(schema,ensure_ascii=False,separators=(',',':'))+'</script>',page)
 page=replace_once(r'<main\b[^>]*>.*?</main>',Path('scripts/akiya-v2-stage1/hotfix/mutsu-main.html').read_text().strip(),page)
 assert page.count('</head>')==1
-page=page.replace('</head>','<meta name="akiya-acquisition-route-revision" content="2026-12-08-mutsu-r1"></head>',1)
+page=page.replace('</head>','<meta name="akiya-acquisition-route-revision" content="2026-12-08-mutsu-r2"></head>',1)
+css_rel='assets/v2-stage1/mutsu-lp-r2.css'
+css_src=Path('scripts/akiya-v2-stage1/hotfix/mutsu-lp-r2.css')
+(root/css_rel).write_bytes(css_src.read_bytes())
+page=page.replace('</head>','<link rel="stylesheet" href="'+css_rel+'"></head>',1)
 page=add_link(page)
 class Inv(HTMLParser):
     def __init__(self):super().__init__();self.links=[];self.scripts=[];self.h1=0;self.forms=0;self.canonical=[]
@@ -69,7 +73,8 @@ assert digest(sitemap.read_bytes())==new_sha
 locations=[e.text for e in ET.fromstring(sitemap.read_bytes()).iter('{http://www.sitemaps.org/schemas/sitemap/0.9}loc')]
 assert len(locations)==24 and len(set(locations))==24 and locations.count(canonical)==1
 changed['sitemap.xml']=new_sha
-marker.update(acquisitionRevision='2026-12-08-mutsu-r1',acquisitionRoutes=[route],customerPageCount=44,acquisitionAssets=changed)
+changed[css_rel]=digest((root/css_rel).read_bytes())
+marker.update(acquisitionRevision='2026-12-08-mutsu-r2',acquisitionRoutes=[route],customerPageCount=44,acquisitionAssets=changed)
 (root/'DEPLOYMENT.json').write_text(json.dumps(marker,ensure_ascii=False,indent=2)+'\n')
 assert len(list(root.glob('*.html')))==44
 print('MUTSU_ADDITIVE_GATE_PASS',len(locations),'customer_pages',44,'base_contract',43)
