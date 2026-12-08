@@ -87,6 +87,7 @@ jobs:
             assert.equal(uniqueSessions.size,1,'Session attribution broken across CTA');
             assert(events.every(e=>e.analyticsSessionSource==='audit'&&e.analyticsSessionMedium==='ci'));
             assert(responses.length>0);
+            console.log('TRANSPORT_DIAGNOSTICS',JSON.stringify({viewport,posts,observations:events.length,labels:[...new Set(events.map(e=>e.actionLabel))].sort(),responses:responses.map(r=>({eventType:r.eventType,label:r.label,status:r.status,parseError:!!r.parseError,ok:r.data?.ok,skipped:r.data?.skipped,reason:r.data?.reason,code:r.data?.code}))}));
             assert(responses.every(r=>r.status===200&&r.data?.ok===true),'API response error');
             assert(responses.every(r=>r.data.skipped===true&&r.data.reason==='AUTOMATED_AGENT'),'Expected native automated-agent skip, no fake customer records');
             console.log(JSON.stringify({viewport,actual_headless:true,home_http:visit.status(),request_route:true,home_width:depth.width,request_width:formDepth.width,analytics_posts:posts,api_responses:responses.length,bot_skip:responses.filter(r=>r.data?.reason==='AUTOMATED_AGENT').length,labels:[...new Set(events.map(e=>e.actionLabel))].sort(),same_session:true,form_value_excluded:true,blocked_writes:blocked.length,js_errors:errors.length}));
