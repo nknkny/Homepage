@@ -128,6 +128,9 @@ document.addEventListener('DOMContentLoaded',()=>AkiyaUI.turnstileForms().forEac
    if(!api||typeof api.publicTrack!=='function'||window.__akiyaObservationR3)return;
    window.__akiyaObservationR3=true;
    const page=(location.pathname.replace(/\.html$/,'').replace(/\/+$/,'')||'/');
+   // Restrict additional telemetry to the public sales funnel; never add API loading to account or test pages.
+   const salesPages=new Set(["/","/index","/about","/ai-training-policy","/aomori-city","/aomori-vacant-house-checklist","/aomori-vacant-house-one-time-check","/aomori-vacant-house-photo-report","/commercial","/contact","/faq","/flow","/inherited-home-aomori","/parent-facility-home-aomori","/payment","/privacy","/remote-home-aomori","/report-sample","/service-terms","/service","/snow-vacant-home-aomori","/terms","/vacant-home-after-storm-aomori","/vacant-home-notice-aomori","/vacant-home-weeds-aomori","/request","/checkout","/payment-success","/mutsu-city"]);
+   if(!salesPages.has(page))return;
    // Never send form values, email addresses, phone numbers, order IDs, or query strings.
    const safeFields=new Set(['customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','accessPermission','requestConsent','preferredDate1','preferredDate2']);
    const seen=new Set();

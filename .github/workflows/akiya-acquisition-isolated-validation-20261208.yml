@@ -55,9 +55,12 @@ jobs:
               assert inv.meta==['2026-12-08-acquisition-r3'],p.name
               if 'assets/site-acquisition-r3.js' in inv.s:
                   assert inv.s.count('assets/site-acquisition-r3.js')==1 and 'assets/site-acceptance-r1.js' not in inv.s,p.name
-                  assert 'assets/api.js' in inv.s and inv.s.index('assets/api.js')<inv.s.index('assets/site-acquisition-r3.js'),p.name
+                  if p.name=='account-recovery.html':
+                      assert 'assets/api.js' not in inv.s,'account recovery must remain static'
+                  else:
+                      assert 'assets/api.js' in inv.s and inv.s.index('assets/api.js')<inv.s.index('assets/site-acquisition-r3.js'),p.name
                   tracked+=1
-          assert len(pages)==43 and tracked>=35
+          assert len(pages)==43 and tracked==43
           for n in ['index.html','request.html','checkout.html','payment-success.html']:
               assert 'assets/site-acquisition-r3.js' in (root/n).read_text(),n
           assert 'assets/pages/guest-request-acceptance-r1.js' in (root/'request.html').read_text()
