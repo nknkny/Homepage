@@ -1,0 +1,148 @@
+name: Akiya live site and no-charge acceptance audit
+on:
+  push:
+    branches: ['qa/akiya-zip-intake-20261211']
+    paths: ['.github/workflows/akiya-live-e2e-20261211.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Audit live site without deployment or real payment
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          npm install --prefix "$RUNNER_TEMP/e2e" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          node - <<'JS'
+          const {chromium}=require(process.env.RUNNER_TEMP+'/e2e/node_modules/playwright-core');
+          const assert=require('node:assert/strict'),fs=require('node:fs');
+          const origin='https://akiya-pocket-aomori.pages.dev',api='https://fpgtwgtoqtokpitzlbie.supabase.co/functions/v1/akiya-pocket-api';
+          const run=process.env.GITHUB_RUN_ID;
+          const version='2026-10-06-area-v13';
+          const failures=[];
+          const safe=(e)=>String(e?.message||e).replace(/https?:\/\/[^\s]+/g,'[URL]').slice(0,200);
+          const log=(...a)=>console.log(...a);
+          async function test(label,fn){try{await fn();log('TEST_PASS',label)}catch(e){failures.push(label);log('TEST_FAIL',label,safe(e))}}
+          async function context(b,viewport,real=false){
+           const ctx=await b.newContext({viewport});
+           const calls=[];
+           let submitted=0;
+           await ctx.route('**/*',async r=>{
+            const req=r.request(),u=req.url();
+            if(u.startsWith(origin+'/')&&['GET','HEAD'].includes(req.method()))return r.continue();
+            if(u===api){
+             if(req.method()==='OPTIONS'&&real)return r.continue();
+             if(req.method()!=='POST')return r.abort();
+             let d;try{d=req.postDataJSON()}catch{return r.abort()}
+             const a=d.action;
+             if(a==='track_public_event')return r.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:{ok:true,buildVersion:version,clientRequestId:d.clientRequestId}});
+             if(real&&['create_guest_request','get_guest_request','verify_guest_payment','get_guest_report'].includes(a)){
+              if(a==='create_guest_request'){
+               if(submitted++!==0||!String(d.requestNotes||'').startsWith('QA-20261211-E2E-'+run)||!String(d.customerEmail||'').endsWith('@example.invalid'))return r.abort();
+              }
+              calls.push(a);
+              return r.continue();
+             }
+            }
+            return r.abort();
+           });
+           return {ctx,calls};
+          }
+          (async()=>{const b=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox']});try{
+           const routes=[...new Set([...fs.readFileSync('akiya-pocket/PUBLIC_URLS.txt','utf8').split(/\r?\n/).filter(x=>x.endsWith('.html')),'flow.html','mutsu-city.html','price.html','embedded-payment-preview.html','embedded-payment-preview-v2.html'])];
+           assert.equal(routes.length,45);
+           // Every published HTML, no forms submitted and no third-party links followed.
+           const {ctx}=await context(b,{width:390,height:844});
+           const p=await ctx.newPage();p.setDefaultTimeout(12000);
+           const links=new Set(),broken=[],errors=[];
+           let ok=0;
+           for(const name of routes){
+            try{
+             const localErrors=[];const err=e=>localErrors.push(safe(e));p.on('pageerror',err);
+             const res=await p.goto(origin+'/'+name+'?qa='+run,{waitUntil:'load',timeout:20000});
+             if(!res||res.status()!==200)throw Error('HTTP '+res?.status());
+             await p.evaluate(()=>Promise.all(Array.from(document.images).filter(i=>!i.loading||i.loading!=='lazy').map(i=>i.decode().catch(()=>{}))));
+             const data=await p.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth,broken:Array.from(document.images).filter(i=>i.getClientRects().length&&i.loading!=='lazy'&&i.complete&&i.naturalWidth===0).map(i=>new URL(i.src,location.href).pathname),urls:Array.from(document.querySelectorAll('a[href],script[src],link[rel=stylesheet],img[src]')).map(e=>e.getAttribute('href')||e.getAttribute('src')).map(s=>{try{let u=new URL(s,location.href);return u.origin===location.origin?u.pathname:null}catch{return null}}).filter(Boolean)}));
+             data.urls.forEach(x=>links.add(x));if(data.width>data.viewport+2)errors.push(name+':overflow');if(data.broken.length)errors.push(name+':broken images '+data.broken.join(','));
+             if(localErrors.length)errors.push(name+':'+localErrors.join(';'));
+             p.off('pageerror',err);ok++;
+            }catch(e){errors.push(name+':'+safe(e))}
+           }
+           log('ALL_PAGE_GET',ok,routes.length);
+           const targets=[...links].filter(x=>!x.startsWith('/control-center')&&!x.startsWith('/#'));
+           let good=0;
+           for(let i=0;i<targets.length;i+=8)await Promise.all(targets.slice(i,i+8).map(async u=>{try{const r=await ctx.request.get(origin+u,{timeout:15000,maxRedirects:5});if(r.status()===200)good++;else broken.push(u+':'+r.status())}catch(e){broken.push(u+':'+safe(e))}}));
+           log('INTERNAL_LINK_ASSET_GET',good,targets.length,'FAILURES',JSON.stringify(broken));log('PAGE_RENDER_FINDINGS',JSON.stringify(errors));
+           if(ok!==routes.length||broken.length||errors.length)failures.push('all-pages');
+           await ctx.close();
+           for(const device of [{name:'mobile-hash',width:390,height:844,hash:true,city:'青森市'},{name:'desktop-direct',width:1280,height:800,hash:false,city:'むつ市'}]){
+            await test('live-order-'+device.name,async()=>{
+             const {ctx,calls}=await context(b,{width:device.width,height:device.height},true);
+             const p=await ctx.newPage();p.setDefaultTimeout(20000);
+             try{
+              await p.goto(origin+'/?utm_source=qa&utm_medium=test&utm_campaign=qa-20261211-e2e',{waitUntil:'load'});
+              if(device.hash){await p.locator('[data-view="top"] a[href="#/request"]:visible').first().click();await p.locator('[data-view="request"]').waitFor({state:'visible'});}
+              else{await p.goto(origin+'/request.html?utm_source=qa&utm_medium=test&utm_campaign=qa-20261211-e2e',{waitUntil:'load'});}
+              const f=p.locator('#requestForm');await f.waitFor({state:'visible'});
+              assert.equal(await f.evaluate(x=>x.checkValidity()),false);
+              const marker='QA-20261211-E2E-'+run+'-'+device.name;
+              await f.locator('[name=customerName]').fill('QAテスト（訪問不要）');
+              await f.locator('[name=customerEmail]').fill('qa-'+run+'-'+device.name+'@example.invalid');
+              await f.locator('[name=propertyAddress]').fill('青森県'+device.city+'【架空のテスト住所・訪問禁止】');
+              await f.locator('[name=requestRelationship]').selectOption({label:'所有者本人'});
+              await f.locator('[name=accessPermission]').selectOption({label:'所有者本人として頼む'});
+              await f.locator('[name=propertyStatus]').selectOption({label:'今は空き家'});
+              await f.locator('[name=requestNotes]').fill(marker+' 動作試験。実依頼ではない。訪問・課金不要。');
+              await f.locator('[name=paymentMethod]').selectOption('card');
+              await f.locator('[name=requestConsent]').check();
+              assert(await f.evaluate(x=>x.checkValidity()));
+              const response=p.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='create_guest_request',{timeout:60000});
+              await f.locator('button[type=submit]').click();
+              const res=await response;const data=await res.json();
+              log('LIVE_REQUEST_RESPONSE',device.name,res.status(),data.ok===true,String(data.code||''));
+              assert.equal(data.ok,true,'create_guest_request rejected '+String(data.code||''));
+              assert(/^AKR-\d{8}-[A-F0-9]{16,64}$/.test(data.requestId));
+              log('QA_ORDER_ID',device.name,data.requestId);
+              await p.waitForURL(u=>/\/checkout(?:\.html)?$/.test(u.pathname)&&u.searchParams.get('request_id')===data.requestId,{timeout:60000});
+              await p.locator('#checkoutBody').waitFor({state:'visible',timeout:60000});
+              assert.equal(await p.locator('#cRequest').innerText(),data.requestId);
+              assert.match(await p.locator('#cAmount').innerText(),/3,480円/);
+              assert(await p.locator('#payButton').isVisible());
+              assert(calls.includes('get_guest_request'));
+              log('LIVE_CHECKOUT_READY',device.name,data.requestId,'3480 JPY');
+              // Verify no-consent button guard without initiating a payment.
+              await p.locator('#payButton').click();
+              assert.match(await p.locator('#checkoutStatus').innerText(),/同意/);
+              await p.goto(origin+'/payment-success.html?request_id='+encodeURIComponent(data.requestId),{waitUntil:'load'});
+              await p.waitForFunction(()=>document.getElementById('paymentStatus').textContent.includes('まだ確認できていません'),{},{timeout:45000});
+              assert(calls.includes('verify_guest_payment'));
+              log('LIVE_UNPAID_RETURN_SAFE',device.name,data.requestId);
+             }finally{await ctx.close()}
+            });
+           }
+           // Actual frontend on production origin with isolated simulated API responses. No write or payment requests reach servers.
+           await test('simulated-paid-and-report-ui',async()=>{
+            const ctx=await b.newContext({viewport:{width:390,height:844}}),p=await ctx.newPage();const rid='AKR-20261211-AAAAAAAAAAAAAAAAAAAAAAAA',token='a'.repeat(64);
+            await ctx.addInitScript(({rid,token})=>{sessionStorage.setItem('akiya_guest_'+rid,token);sessionStorage.setItem('akiya_pending_guest_request_id',rid)},{rid,token});
+            await ctx.route('**/*',r=>{
+             const q=r.request();
+             if(q.url().startsWith(origin+'/')&&q.method()==='GET')return r.continue();
+             if(q.url()===api&&q.method()==='POST'){const d=q.postDataJSON();const basic={ok:true,buildVersion:version,clientRequestId:d.clientRequestId};
+              if(d.action==='verify_guest_payment')Object.assign(basic,{paid:true,paymentStatus:'paid',requestId:rid});
+              if(d.action==='get_guest_report')Object.assign(basic,{ready:true,reportUrl:origin+'/report-sample.html',summary:'QA',photoCount:6});
+              return r.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:basic});
+             }
+             return r.abort()
+            });
+            try{await p.goto(origin+'/payment-success.html?request_id='+rid);await p.waitForFunction(()=>document.getElementById('paymentStatus').textContent.includes('契約が成立しました'));await p.getByRole('link',{name:'報告書を開く'}).waitFor({state:'visible'});log('MOCK_PAID_UI_PASS', 'simulated response only');}finally{await ctx.close()}
+           });
+           }finally{await b.close()}
+           log('AUDIT_RESULT',JSON.stringify({failures}));
+           if(failures.length)process.exitCode=1;
+          })().catch(e=>{console.error('AUDIT_FATAL',safe(e));process.exitCode=1});
+          JS
