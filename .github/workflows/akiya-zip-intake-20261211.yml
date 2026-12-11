@@ -1,0 +1,136 @@
+name: Akiya ZIP intake and preservation preflight
+on:
+  push:
+    branches: ['qa/akiya-zip-intake-20261211']
+    paths: ['.github/workflows/akiya-zip-intake-20261211.yml','akiya-pocket-site (2).zip']
+permissions:
+  contents: read
+concurrency:
+  group: akiya-cloudflare-stage1-v4
+  cancel-in-progress: false
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      PROJECT: akiya-pocket-aomori
+      SOURCE_SHA: a8ba2a610ef2f99dbc91589e798ba88b01cdc67b
+      PREVIOUS_COMMIT: c607144c689c07ea22242029f1450c46e640083e
+      ZIP_SHA: 59e3a1df027ceb6726cce95a575881b904c98cbddaa567e3c15efb64813af56d
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify current production project and rollback target (read only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project.json"
+          jq -e --arg p "$PROJECT" --arg sha "$PREVIOUS_COMMIT" '.success==true and .result.name==$p and .result.production_branch=="main" and .result.source==null and (.result.canonical_deployment.id|type=="string" and length>0) and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -r '.result.canonical_deployment.id' "$RUNNER_TEMP/project.json" > "$RUNNER_TEMP/previous-id"
+          rm -f "$RUNNER_TEMP/project.json"
+          curl -fsSL --max-time 30 "$ORIGIN/DEPLOYMENT.json?intake=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/previous-marker.json"
+          jq -e --arg c "$PREVIOUS_COMMIT" --arg s "$SOURCE_SHA" '.overlayCommit==$c and .sourceSha==$s and .customerPageCount==44' "$RUNNER_TEMP/previous-marker.json" >/dev/null
+          echo 'CURRENT_PRODUCTION_AND_ROLLBACK_TARGET_VERIFIED'
+      - name: Reconstruct and verify existing complete static production
+        run: |
+          set -euo pipefail
+          test "$(git log -1 --format=%H -- akiya-pocket scripts/build-akiya-cloudflare-pages.mjs)" = "$SOURCE_SHA"
+          export AKIYA_CANONICAL_ORIGIN="$ORIGIN" AKIYA_DEPLOYMENT_URL="$ORIGIN" AKIYA_SOURCE_SHA="$SOURCE_SHA"
+          node scripts/build-akiya-cloudflare-pages.mjs
+          python3 scripts/akiya-v2-stage1/apply.py
+          python3 scripts/akiya-v2-stage1/hotfix/apply.py
+          python3 scripts/akiya-v2-stage1/hotfix/mutsu.py
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,urllib.request,urllib.parse,time
+          from pathlib import Path
+          root=Path('dist')
+          origin=os.environ['ORIGIN']
+          files=[p for p in root.rglob('*') if p.is_file() and p.relative_to(root).as_posix() not in ('_headers','_redirects','DEPLOYMENT.json')]
+          assert len(list(root.glob('*.html')))==44
+          assert len(files)==139
+          def check(p):
+              rel=p.relative_to(root).as_posix()
+              for i in range(3):
+                  try:
+                      url=origin+'/'+urllib.parse.quote(rel,safe='/')+'?zip-preflight='+os.environ['GITHUB_RUN_ID']+'-'+str(i)
+                      with urllib.request.urlopen(urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'AkiyaReleaseParity/1.0'}),timeout=25) as r:
+                          if r.status==200 and r.read()==p.read_bytes():return rel,True
+                  except Exception:pass
+                  time.sleep(1)
+              return rel,False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool: result=list(pool.map(check,files))
+          bad=[n for n,ok in result if not ok]
+          assert not bad,'PREVIOUS_RELEASE_BYTE_MISMATCH '+repr(bad)
+          (root/'DEPLOYMENT.json').write_bytes((Path(os.environ['RUNNER_TEMP'])/'previous-marker.json').read_bytes())
+          print('PRESERVATION_BASELINE_PASS',len(files),'public files',44,'HTML pages')
+          PY
+      - name: Validate exact user ZIP and build overlay without changing originals
+        run: |
+          set -euo pipefail
+          if [ ! -f 'akiya-pocket-site (2).zip' ]; then
+            echo 'WAITING_FOR_EXACT_USER_ZIP: upload file to the root of qa/akiya-zip-intake-20261211'
+            exit 0
+          fi
+          python3 - <<'PY'
+          import hashlib,os,zipfile,stat,json
+          from pathlib import Path,PurePosixPath
+          from html.parser import HTMLParser
+          root=Path('dist'); path=Path('akiya-pocket-site (2).zip')
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          assert digest(path.read_bytes())==os.environ['ZIP_SHA'],'ZIP SHA256 mismatch'
+          before={p.relative_to(root).as_posix():digest(p.read_bytes()) for p in root.rglob('*') if p.is_file()}
+          with zipfile.ZipFile(path) as z:
+              assert z.testzip() is None
+              entries=[x for x in z.infolist() if not x.is_dir()]
+              assert len(entries)==34 and len(z.infolist())==37
+              names=[i.filename for i in entries];assert len(set(names))==34
+              assert set(x for x in names if x.endswith('.html'))=={'index.html','service.html','price.html','flow.html','faq.html','about.html','commercial.html','request.html','checkout.html','payment-success.html','privacy.html','service-terms.html'}
+              for i in entries:
+                  n=PurePosixPath(i.filename)
+                  assert not n.is_absolute() and '..' not in n.parts and '\\' not in i.filename and not stat.S_ISLNK(i.external_attr>>16)
+                  assert len(n.parts)==1 or n.parts[0]=='assets'
+                  p=root/i.filename;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(i))
+                  assert digest(p.read_bytes())==digest(z.read(i))
+          after={p.relative_to(root).as_posix():digest(p.read_bytes()) for p in root.rglob('*') if p.is_file()}
+          assert set(before)<=set(after)
+          assert all(after[n]==h for n,h in before.items() if n not in names)
+          for n in ('report-sample.html','contact.html','payment.html','mutsu-city.html','_headers','_redirects'):
+              assert before[n]==after[n]
+          class Links(HTMLParser):
+              def __init__(self):super().__init__();self.fields=set();self.pm=[];self.nav=[];self.footer=[];self.inhead=False;self.infooter=False;self.inpm=False
+              def handle_starttag(self,t,a):
+                  d=dict(a)
+                  if t=='header':self.inhead=True
+                  if t=='footer':self.infooter=True
+                  if t=='a':
+                      if self.inhead:self.nav.append(d.get('href',''))
+                      if self.infooter:self.footer.append(d.get('href',''))
+                  if t in ('input','select','textarea') and d.get('name'):self.fields.add(d['name'])
+                  if t=='select':self.inpm=d.get('name')=='paymentMethod'
+                  if t=='option' and self.inpm:self.pm.append(d.get('value',''))
+              def handle_endtag(self,t):
+                  if t=='header':self.inhead=False
+                  if t=='footer':self.infooter=False
+                  if t=='select':self.inpm=False
+          for n in ('index.html','request.html'):
+              h=(root/n).read_text();p=Links();p.feed(h)
+              assert not any('commercial' in x for x in p.nav)
+              assert any('commercial' in x for x in p.footer)
+              assert {'customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','accessPermission','preferredDate1','preferredDate2','propertyStatus','requestNotes','requestConsent','paymentMethod'}<=p.fields
+              assert set(p.pm)=={'','card'}
+          for n in ('index.html','service.html','price.html','flow.html','faq.html','about.html','commercial.html','request.html'):
+              h=(root/n).read_text()
+              for s in ('クレジットカード払い','報告書','Stripe','銀行振込'):
+                  assert s not in h,(n,s)
+          print('EXACT_ZIP_OVERLAY_PASS',len(names),'original ZIP files',len(before),'existing files',len(after),'merged files')
+          print('NO_PRODUCTION_WRITE: prepared candidate only; live tests and release require subsequent verified publish')
+          PY
+      - name: No production changes
+        if: always()
+        run: echo 'Read-only production inspection; no request submission, payment, production deployment or bank-transfer modification.'
