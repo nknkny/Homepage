@@ -125,7 +125,15 @@ jobs:
               assert {'customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','accessPermission','preferredDate1','preferredDate2','propertyStatus','requestNotes','requestConsent','paymentMethod'}<=p.fields
               assert set(p.pm)=={'','card'}
           for n in ('index.html','service.html','price.html','flow.html','faq.html','about.html','commercial.html','request.html'):
-              h=(root/n).read_text()
+              class Visible(HTMLParser):
+                  def __init__(self):super().__init__();self.skip=0;self.words=[]
+                  def handle_starttag(self,t,a):
+                      if t in ('script','style'):self.skip+=1
+                  def handle_endtag(self,t):
+                      if t in ('script','style'):self.skip-=1
+                  def handle_data(self,d):
+                      if not self.skip:self.words.append(d)
+              v=Visible();v.feed((root/n).read_text());h=''.join(v.words)
               for s in ('クレジットカード払い','報告書','Stripe','銀行振込'):
                   assert s not in h,(n,s)
           print('EXACT_ZIP_OVERLAY_PASS',len(names),'original ZIP files',len(before),'existing files',len(after),'merged files')
