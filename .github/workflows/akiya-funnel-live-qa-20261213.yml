@@ -27,7 +27,7 @@ jobs:
           (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox']});
           try{
             for(const viewport of [{width:390,height:844},{width:1280,height:800}]){
-              const p=await browser.newPage({viewport});const events=[],bad=[],responses=[];
+              const p=await browser.newPage({viewport,userAgent:'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'});const events=[],bad=[],responses=[];
               await p.route('**/*',async route=>{
                 const req=route.request(),u=new URL(req.url());
                 if(u.origin===origin&&req.method()==='GET')return route.continue();
@@ -41,7 +41,7 @@ jobs:
                 }
                 return route.abort();
               });
-              p.on('response',async res=>{try{const req=res.request();if(req.method()==='POST'&&new URL(res.url()).hostname===host){const q=req.postDataJSON();const body=await res.json();responses.push({label:q.actionLabel,page:q.page,http:res.status(),ok:body.ok===true});}}catch{}});
+              p.on('response',async res=>{try{const req=res.request();if(req.method()==='POST'&&new URL(res.url()).hostname===host){const q=req.postDataJSON();const body=await res.json();responses.push({label:q.actionLabel,page:q.page,http:res.status(),ok:body.ok===true&&body.skipped!==true,skipped:body.skipped===true});}}catch{}});
               const count=(l,page)=>events.filter(e=>e.actionLabel===l&&(!page||e.page===page)).length;
               async function until(fn,msg){for(let i=0;i<200;i++){if(fn())return;await wait(100)}throw Error(msg+' observed '+JSON.stringify(events.map(e=>[e.actionLabel,e.page]))+' response '+JSON.stringify(responses))}
               await p.goto(origin+'/?utm_source=qa&utm_medium=ci&utm_campaign='+campaign+'&device='+viewport.width,{waitUntil:'load'});
