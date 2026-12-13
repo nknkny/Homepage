@@ -39,8 +39,12 @@ document.addEventListener('DOMContentLoaded',()=>AkiyaUI.turnstileForms().forEac
  const FIRST_TOUCH_KEY='akiya_first_touch_v2',SESSION_TOUCH_KEY='akiya_session_touch_v2',ANON_KEY='akiya_anon_v1',SESSION_KEY='akiya_analytics_session_v1',MAX_AGE_MS=180*24*60*60*1000;
  const cut=(v,n)=>String(v||'').trim().slice(0,n),uid=p=>(window.AkiyaAPI&&AkiyaAPI.uid?AkiyaAPI.uid(p):p+'-'+Date.now().toString(36));
  function safeGet(store,key){try{return store.getItem(key)||''}catch{return''}}function safeSet(store,key,val){try{store.setItem(key,val)}catch{}}
- function anonymousId(){let v=safeGet(localStorage,ANON_KEY);if(!v){v=uid('ANON');safeSet(localStorage,ANON_KEY,v)}return v.slice(0,100)}
- function sessionId(){let v=safeGet(sessionStorage,SESSION_KEY);if(!v){v=uid('SES');safeSet(sessionStorage,SESSION_KEY,v)}return v.slice(0,100)}
+ // Accessing Storage itself can throw in restricted in-app/private browsers.
+ function getStorage(name){try{return window[name]||null}catch{return null}}
+ const local=getStorage('localStorage'),sessionStore=getStorage('sessionStorage');
+ let memoryAnon='',memorySession='';
+ function anonymousId(){if(!memoryAnon){memoryAnon=safeGet(local,ANON_KEY)||uid('ANON');safeSet(local,ANON_KEY,memoryAnon);}return memoryAnon.slice(0,100)}
+ function sessionId(){if(!memorySession){memorySession=safeGet(sessionStore,SESSION_KEY)||uid('SES');safeSet(sessionStore,SESSION_KEY,memorySession);}return memorySession.slice(0,100)}
  function referrerHost(){try{return document.referrer?new URL(document.referrer).hostname.slice(0,180):''}catch{return''}}
  const campaignLengths={source:100,medium:100,campaign:160,content:160,term:160,partnerCode:100};
  const emailPattern=/[^\s@]+@[^\s@]+\.[^\s@]+/u;
@@ -76,8 +80,8 @@ document.addEventListener('DOMContentLoaded',()=>AkiyaUI.turnstileForms().forEac
    if(encoded!==raw)safeSet(store,key,encoded);
    return current;
  }
- const first=storedTouch(localStorage,FIRST_TOUCH_KEY,MAX_AGE_MS);
- const session=storedTouch(sessionStorage,SESSION_TOUCH_KEY);
+ const first=storedTouch(local,FIRST_TOUCH_KEY,MAX_AGE_MS);
+ const session=storedTouch(sessionStore,SESSION_TOUCH_KEY);
  function audienceJob(pathname=location.pathname){const p=pathname.toLowerCase();if(p.includes('remote-home'))return'remote_home';if(p.includes('inherited-home'))return'inheritance';if(p.includes('parent-facility'))return'parent_facility';if(p.includes('vacant-home-notice'))return'notice_received';if(p.includes('vacant-home-weeds'))return'weeds_grounds';if(p.includes('after-storm'))return'after_storm';if(p.includes('snow-vacant'))return'snow';if(p.includes('one-time-check'))return'one_time_check';if(p.includes('photo-report')||p.includes('report-sample'))return'report_proof';if(p.includes('checklist'))return'checklist';if(p.includes('register'))return'free_membership';if(p.includes('aomori-city'))return'aomori_city';return'general'}
  function acquisitionPayload(){return{analyticsAnonymousId:anonymousId(),analyticsSessionId:sessionId(),analyticsSource:first.source||'direct',analyticsMedium:first.medium||'(none)',analyticsCampaign:first.campaign||'',analyticsContent:first.content||'',analyticsTerm:first.term||'',analyticsPartnerCode:first.partnerCode||'',analyticsReferrerHost:first.referrerHost||'',analyticsLandingPage:first.landingPage||location.pathname,analyticsSessionSource:session.source||'direct',analyticsSessionMedium:session.medium||'(none)',analyticsSessionCampaign:session.campaign||'',analyticsSessionContent:session.content||'',analyticsSessionTerm:session.term||'',analyticsSessionReferrerHost:session.referrerHost||'',analyticsSessionLandingPage:session.landingPage||location.pathname}}
  // Read the active hash-router view; never use arbitrary hash/query data in telemetry.
