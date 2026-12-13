@@ -40,7 +40,7 @@ try{
   const service=p.locator('.site-head a[href="#/service"]:visible').first();
   await service.click();await p.locator('[data-view="service"]').waitFor({state:'visible'});
   await until(()=>count('page_view','/service')===1,'service view');assert.equal(count('guest_request_view'),0);
-  await p.locator('.site-head a[href="#/request"]:visible').first().click();
+  await p.locator('a[href$="#/request"]:visible').first().click();
   await p.locator('#requestForm').waitFor({state:'visible'});
   await until(()=>count('guest_request_view','/request')===1&&count('request_form_page_view','/request')===1,'actual request view');
   await until(()=>events.filter(e=>e.eventType==='request_cta_click').length>=1&&count('request_navigation_intent','/service')===1,'request CTA');
