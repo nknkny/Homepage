@@ -137,60 +137,59 @@ document.addEventListener('DOMContentLoaded',()=>AkiyaUI.turnstileForms().forEac
  });
 })();
 
-/* Acquisition observation r3: measurement only, no order/payment changes. */
+/* Acquisition observation r4: per-view metrics, same event contract, no order/payment changes. */
 (function(){
  'use strict';
  const run=()=>{
    const api=window.AkiyaAnalytics;
-   if(!api||typeof api.publicTrack!=='function'||window.__akiyaObservationR3)return;
-   window.__akiyaObservationR3=true;
-   const page=(location.pathname.replace(/\.html$/,'').replace(/\/+$/,'')||'/');
-   // Restrict additional telemetry to the public sales funnel; never add API loading to account or test pages.
-   const salesPages=new Set(["/","/index","/about","/ai-training-policy","/aomori-city","/aomori-vacant-house-checklist","/aomori-vacant-house-one-time-check","/aomori-vacant-house-photo-report","/commercial","/contact","/faq","/flow","/inherited-home-aomori","/parent-facility-home-aomori","/payment","/privacy","/remote-home-aomori","/report-sample","/service-terms","/service","/snow-vacant-home-aomori","/terms","/vacant-home-after-storm-aomori","/vacant-home-notice-aomori","/vacant-home-weeds-aomori","/request","/checkout","/payment-success","/mutsu-city"]);
-   if(!salesPages.has(page))return;
-   // Never send form values, email addresses, phone numbers, order IDs, or query strings.
-   const safeFields=new Set(['customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','accessPermission','requestConsent','preferredDate1','preferredDate2']);
+   if(!api||typeof api.publicTrack!=='function'||window.__akiyaObservationR4)return;
+   window.__akiyaObservationR4=true;
+   const normalize=p=>p.replace(/\.html$/,'').replace(/\/+$/,'')||'/';
+   const getPage=()=>normalize(api.logicalPage());
+   const salesPages=new Set(["/","/index","/about","/ai-training-policy","/aomori-city","/aomori-vacant-house-checklist","/aomori-vacant-house-one-time-check","/aomori-vacant-house-photo-report","/commercial","/contact","/faq","/flow","/price","/inherited-home-aomori","/parent-facility-home-aomori","/payment","/privacy","/remote-home-aomori","/report-sample","/service-terms","/service","/snow-vacant-home-aomori","/terms","/vacant-home-after-storm-aomori","/vacant-home-notice-aomori","/vacant-home-weeds-aomori","/request","/checkout","/payment-success","/mutsu-city"]);
+   if(!salesPages.has(getPage()))return;
+   const safeFields=new Set(['customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','propertyStatus','accessPermission','requestConsent','preferredDate1','preferredDate2','requestNotes','paymentMethod']);
    const seen=new Set();
-   const send=(label,value='')=>{
-     const key=label+'|'+value;
+   let page=getPage(),visibleMs=0,lastVisible=null,timer=null;
+   const send=(label,value='',eventPage=page)=>{
+     if(!salesPages.has(eventPage))return;
+     const key=eventPage+'|'+label+'|'+value;
      if(seen.has(key))return;seen.add(key);
-     try{void Promise.resolve(api.publicTrack('value_engagement',{contentCategory:'funnel_observation',contentId:'r3',actionLabel:label,value:String(value)})).catch(()=>{});}catch{}
+     try{void Promise.resolve(api.publicTrack('value_engagement',{contentCategory:'funnel_observation',contentId:'r3',actionLabel:label,value:String(value),page:eventPage})).catch(()=>{});}catch{}
    };
-   // A versioned observation marker distinguishes script initialization from absence of interaction.
-   send('observation_ready','r4');
-   let visibleMs=0,lastVisible=null,timer=null;
    const stop=()=>{if(lastVisible!==null){visibleMs+=performance.now()-lastVisible;lastVisible=null;}if(timer!==null){clearTimeout(timer);timer=null;}};
    const tick=()=>{stop();if(visibleMs>=10000)send('engaged_10s');else start();};
-   function start(){if(document.visibilityState!=='visible'||seen.has('engaged_10s|')||lastVisible!==null)return;lastVisible=performance.now();timer=setTimeout(tick,Math.max(1,10000-visibleMs));}
-   document.addEventListener('visibilitychange',()=>{stop();start();});start();
-   const onScroll=()=>{const max=document.documentElement.scrollHeight-innerHeight;if(max<=0)return;const ratio=Math.max(0,scrollY)/max;for(const n of [25,50,75,90])if(ratio>=n/100)send('scroll_depth',String(n));};
-   window.addEventListener('scroll',onScroll,{passive:true});
-   if(page==='/service')send('service_price_page_view');
-   if(page==='/flow')send('service_flow_page_view');
-   if(page==='/about')send('operator_page_view');
-   if(page==='/faq')send('faq_page_view');
-   // Form visibility is tracked by the guest request script, not merely by pathname.
-   if(page==='/checkout')send('checkout_page_view');
-   if(page==='/payment-success')send('payment_return_page_view'); // NOT proof of payment.
+   function start(){if(document.visibilityState!=='visible'||seen.has(page+'|engaged_10s|')||lastVisible!==null)return;lastVisible=performance.now();timer=setTimeout(tick,Math.max(1,10000-visibleMs));}
+   function recordView(){
+     send('observation_ready','r4');
+     const labels={'/service':'service_price_page_view','/price':'service_price_page_view','/flow':'service_flow_page_view','/about':'operator_page_view','/faq':'faq_page_view','/checkout':'checkout_page_view','/payment-success':'payment_return_page_view'};
+     if(labels[page])send(labels[page]); // payment return is not proof of payment.
+   }
+   function routeChange(){const next=getPage();if(next===page)return;stop();if(visibleMs>=10000)send('engaged_10s');page=next;visibleMs=0;recordView();start();}
+   const views=document.querySelectorAll('.view[data-view]');
+   if(views.length&&typeof MutationObserver==='function'){const observer=new MutationObserver(routeChange);views.forEach(v=>observer.observe(v,{attributes:true,attributeFilter:['hidden']}));}
+   window.addEventListener('hashchange',routeChange);
+   document.addEventListener('visibilitychange',()=>{stop();start();});
+   recordView();start();
+   window.addEventListener('scroll',()=>{if(document.visibilityState!=='visible')return;const max=document.documentElement.scrollHeight-innerHeight;if(max<=0)return;const ratio=Math.max(0,scrollY)/max;for(const n of [25,50,75,90])if(ratio>=n/100)send('scroll_depth',String(n));},{passive:true});
    document.addEventListener('click',e=>{
      const target=e.target instanceof Element?e.target.closest('a[href]'):null;if(!target)return;
      const href=target.getAttribute('href')||'';
      if(/^tel:/i.test(href))send('contact_click','phone');
      else if(/^mailto:/i.test(href))send('contact_click','email');
      else {let u;try{u=new URL(href,location.href);}catch{return;}if(u.origin!==location.origin)return;
-       const p=(typeof api.linkPage==='function'?api.linkPage(u):u.pathname).replace(/\.html$/,'').replace(/\/+$/,'');
+       const p=normalize(api.linkPage(u));
        if(p==='/service')send('detail_link_click','service');
+       else if(p==='/price')send('detail_link_click','price');
        else if(p==='/flow')send('detail_link_click','flow');
        else if(p==='/about')send('detail_link_click','operator');
+       else if(p==='/faq')send('detail_link_click','faq');
        else if(p==='/report-sample')send('detail_link_click','report');
        else if(p==='/request')send('request_navigation_intent');
      }
    },{capture:true,passive:true});
    const form=document.getElementById('requestForm');
-   if(form){
-     form.addEventListener('invalid',e=>{const field=e.target?.name;if(!form.closest('[hidden]')&&form.getClientRects().length&&safeFields.has(field))send('request_validation_error',field);},true);
-   }
+   if(form)form.addEventListener('invalid',e=>{const field=e.target?.name;if(!form.closest('[hidden]')&&form.getClientRects().length&&safeFields.has(field))send('request_validation_error',field);},true);
  };
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run,{once:true});else run();
 })();
-
