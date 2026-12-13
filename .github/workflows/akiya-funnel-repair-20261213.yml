@@ -56,7 +56,7 @@ jobs:
           names.update(['flow.html','mutsu-city.html','assets/site-acceptance-r1.js','assets/site-acquisition-r3.js','assets/pages/guest-request-acceptance-r1.js','assets/pages/guest-payment-success-acceptance-r1.js','assets/v2-stage1/compat-acceptance-r1.css','assets/v2-stage1/mutsu-lp-r2.css','assets/v2-stage1/operator-r1.css'])
           names.update('assets/v2-stage1/'+n for n in ('site.css','details.css','site.js','compat.css'))
           names.update('assets/v2-stage1/media/'+p.relative_to(src/'media').as_posix() for p in (src/'media').rglob('*') if p.is_file())
-          assert len(names)==139,(len(names),sorted(names))
+          assert len(names)==142,(len(names),sorted(names)) # 139 public files + 2 rules + marker, confirmed previous run
           assert sum(n.endswith('.html') and '/' not in n for n in names)==44
           sha=lambda b:hashlib.sha256(b).hexdigest()
           with zipfile.ZipFile('akiya-pocket-site (2).zip') as z:
