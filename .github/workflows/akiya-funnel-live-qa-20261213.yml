@@ -1,0 +1,65 @@
+name: Akiya production analytics r4 labelled QA verification
+on:
+  push:
+    branches: ['qa/akiya-funnel-repair-20261213']
+    paths: ['.github/workflows/akiya-funnel-live-qa-20261213.yml']
+permissions:
+  contents: read
+jobs:
+  verify-analytics-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+    steps:
+      - name: Install browser driver
+        run: npm install --prefix "$RUNNER_TEMP/qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+      - name: Check real analytics transport, strictly labelled QA only
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          node - <<'JS'
+          const {chromium}=require(process.env.RUNNER_TEMP+'/qa/node_modules/playwright-core');
+          const assert=require('node:assert/strict');
+          const origin=process.env.ORIGIN, host='fpgtwgtoqtokpitzlbie.supabase.co';
+          const wait=ms=>new Promise(r=>setTimeout(r,ms));
+          const campaign='QA-funnel-r4-'+process.env.GITHUB_RUN_ID;
+          (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox']});
+          try{
+            for(const viewport of [{width:390,height:844},{width:1280,height:800}]){
+              const p=await browser.newPage({viewport});const events=[],bad=[],responses=[];
+              await p.route('**/*',async route=>{
+                const req=route.request(),u=new URL(req.url());
+                if(u.origin===origin&&req.method()==='GET')return route.continue();
+                if(u.hostname===host&&u.pathname==='/functions/v1/akiya-pocket-api'){
+                  if(req.method()==='OPTIONS')return route.continue();
+                  if(req.method()==='POST'){
+                    let q;try{q=req.postDataJSON()}catch{return route.abort()}
+                    if(q.action!=='track_public_event'||q.analyticsSessionSource!=='qa'||q.analyticsSessionMedium!=='ci'||q.analyticsSessionCampaign!==campaign){bad.push(q.action||'unknown');return route.abort();}
+                    events.push(q);return route.continue();
+                  }
+                }
+                return route.abort();
+              });
+              p.on('response',async res=>{try{const req=res.request();if(req.method()==='POST'&&new URL(res.url()).hostname===host){const q=req.postDataJSON();const body=await res.json();responses.push({label:q.actionLabel,page:q.page,http:res.status(),ok:body.ok===true});}}catch{}});
+              const count=(l,page)=>events.filter(e=>e.actionLabel===l&&(!page||e.page===page)).length;
+              async function until(fn,msg){for(let i=0;i<200;i++){if(fn())return;await wait(100)}throw Error(msg+' observed '+JSON.stringify(events.map(e=>[e.actionLabel,e.page]))+' response '+JSON.stringify(responses))}
+              await p.goto(origin+'/?utm_source=qa&utm_medium=ci&utm_campaign='+campaign+'&device='+viewport.width,{waitUntil:'load'});
+              await p.locator('[data-view="top"]').waitFor({state:'visible'});
+              await until(()=>responses.some(r=>r.label==='observation_ready'&&r.page==='/'&&r.ok),'top analytics not saved');
+              await wait(500);assert.equal(count('guest_request_view'),0);assert.equal(count('request_form_page_view'),0);
+              await p.locator('.site-head a[href="#/service"]:visible').first().click();
+              await until(()=>count('page_view','/service')===1,'service event missing');
+              await p.locator('a[href$="#/request"]:visible').first().click();
+              await p.locator('#requestForm').waitFor({state:'visible'});
+              await until(()=>count('guest_request_view','/request')===1&&count('request_form_page_view','/request')===1,'form event missing');
+              await p.locator('#customerName').focus();
+              await until(()=>events.some(e=>e.actionLabel==='guest_field_focus'&&e.value==='customerName'),'field focus missing');
+              await until(()=>responses.some(r=>r.label==='guest_field_focus'&&r.ok)&&responses.some(r=>r.label==='guest_request_view'&&r.ok)&&responses.some(r=>r.label==='request_form_page_view'&&r.ok),'DB API acknowledgement missing');
+              assert.equal(bad.length,0,'unexpected write');assert.equal(count('guest_request_view','/request'),1);assert.equal(count('page_view','/request'),1);
+              assert(events.every(e=>e.analyticsSessionSource==='qa'&&e.analyticsSessionCampaign===campaign));assert(responses.every(r=>r.http>=200&&r.http<300&&r.ok));
+              console.log('LIVE_LABELLED_QA_PASS',viewport.width,campaign,'events',events.length,'apiAcknowledgements',responses.length,'session',events[0].sessionId);
+              await p.close();
+            }
+          }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+          JS
