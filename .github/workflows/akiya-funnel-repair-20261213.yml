@@ -358,3 +358,5 @@ jobs:
           curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" -o "$RUNNER_TEMP/final.json"
           jq -e --arg sha "$GITHUB_SHA" '.success and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/final.json" >/dev/null
           echo PRODUCTION_CANONICAL_RELEASE_VERIFIED
+
+# Retry after correcting mobile CTA locator in regression test.
