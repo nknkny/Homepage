@@ -1,0 +1,29 @@
+name: Akiya payment migration credential capability
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-payment-capability.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      KEY1: ${{ secrets.AKIYA_STRIPE_LIVE_SECRET_KEY }}
+      KEY2: ${{ secrets.STRIPE_SECRET_KEY }}
+      KEY3: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
+      KEY4: ${{ secrets.AKIYA_STRIPE_SECRET_KEY }}
+    steps:
+      - name: Check only presence and matching Stripe account via read-only API
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in KEY1 KEY2 KEY3 KEY4; do
+            k="${!n}"
+            if [[ ! "$k" =~ ^(sk|rk)_live_ ]]; then echo "$n absent_or_not_live"; continue; fi
+            echo "::add-mask::$k"
+            code=$(curl -sS --max-time 20 -u "$k:" https://api.stripe.com/v1/account -o "$RUNNER_TEMP/acct.json" -w '%{http_code}')
+            if [ "$code" = 200 ] && jq -e '.id=="acct_1U0x2KJr5LJIePsM" and .charges_enabled==true' "$RUNNER_TEMP/acct.json" >/dev/null; then echo "$n verified_matching_account";else echo "$n not_verified_HTTP_$code";fi
+            rm -f "$RUNNER_TEMP/acct.json"
+          done
