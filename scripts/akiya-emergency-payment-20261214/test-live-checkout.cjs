@@ -44,6 +44,7 @@ console.log('::add-mask::'+token);
   console.log('QA_STRIPE_HOST_REACHED',new URL(p.url()).hostname);
   // Never populate any card fields or submit any payment.
   const p2=await ctx.newPage();
+  await p2.addInitScript(({rid,token})=>{if(location.origin==='https://akiya-pocket-aomori.pages.dev')sessionStorage.setItem('akiya_emergency_payment_'+rid,token)},{rid,token});
   await p2.goto(origin+'/emergency-checkout.html?request_id='+encodeURIComponent(rid),{waitUntil:'domcontentloaded'});
   await p2.locator('#review').waitFor({state:'visible',timeout:45000});
   const second=await p2.evaluate(async ({rid,token})=>{
