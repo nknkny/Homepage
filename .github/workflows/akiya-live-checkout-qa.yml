@@ -21,3 +21,5 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/zip-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
           node scripts/akiya-emergency-payment-20261214/test-live-checkout.cjs
+
+# Retry exact same QA order with restored private second-tab capability.
