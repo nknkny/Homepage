@@ -1,0 +1,256 @@
+name: Akiya operational repair guarded release
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-operational-repair-20261214.yml']
+permissions:
+  contents: read
+concurrency:
+  group: akiya-cloudflare-stage1-v4
+  cancel-in-progress: false
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      PROJECT: akiya-pocket-aomori
+      SOURCE_SHA: a8ba2a610ef2f99dbc91589e798ba88b01cdc67b
+      PREVIOUS_COMMIT: fccb177776acae44e8c00e119fa8c10fa5a4ee96
+      BASE_OVERLAY_COMMIT: c607144c689c07ea22242029f1450c46e640083e
+      ZIP_SHA: 59e3a1df027ceb6726cce95a575881b904c98cbddaa567e3c15efb64813af56d
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify current production project and rollback target (read only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project.json"
+          jq -e --arg p "$PROJECT" --arg sha "$PREVIOUS_COMMIT" '.success==true and .result.name==$p and .result.production_branch=="main" and .result.source==null and (.result.canonical_deployment.id|type=="string" and length>0) and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -e '.result.deployment_configs.production.env_vars.AKIYA_EMERGENCY_PAYMENT_SERVICE.type=="secret_text"' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -c '(.result.deployment_configs.production.env_vars // {}) | to_entries | map({name:.key,type:.value.type})' "$RUNNER_TEMP/project.json"
+          jq -e '.result.deployment_configs.production.env_vars.AKIYA_STRIPE_LIVE_SECRET_KEY.type=="secret_text" and .result.deployment_configs.production.env_vars.AKIYA_EMERGENCY_PAYMENT_SERVICE.type=="secret_text"' "$RUNNER_TEMP/project.json" >/dev/null
+          echo PAYMENT_SECRET_BINDINGS_PRESENT
+          jq -r '.result.canonical_deployment.id' "$RUNNER_TEMP/project.json" > "$RUNNER_TEMP/previous-id"
+          rm -f "$RUNNER_TEMP/project.json"
+          curl -fsSL --max-time 30 "$ORIGIN/DEPLOYMENT.json?intake=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/previous-marker.json"
+          jq -e --arg c "$BASE_OVERLAY_COMMIT" --arg s "$SOURCE_SHA" '.overlayCommit==$c and .sourceSha==$s and .customerPageCount==44' "$RUNNER_TEMP/previous-marker.json" >/dev/null
+          echo 'CURRENT_PRODUCTION_AND_ROLLBACK_TARGET_VERIFIED'
+      - name: Capture exact current public assets and verify prior protected worker
+        run: |
+          set -euo pipefail
+          test "$(git log -1 --format=%H -- akiya-pocket scripts/build-akiya-cloudflare-pages.mjs)" = "$SOURCE_SHA"
+          export AKIYA_CANONICAL_ORIGIN="$ORIGIN" AKIYA_DEPLOYMENT_URL="$ORIGIN" AKIYA_SOURCE_SHA="$SOURCE_SHA"
+          node scripts/build-akiya-cloudflare-pages.mjs
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,shutil,time,urllib.request,urllib.parse,zipfile
+          from pathlib import Path
+          root=Path('dist'); src=Path('scripts/akiya-v2-stage1'); origin=os.environ['ORIGIN']
+          marker=Path(os.environ['RUNNER_TEMP'])/'previous-marker.json'; base=json.loads(marker.read_text())
+          assert base['emergencyPayment']['commit']==os.environ['PREVIOUS_COMMIT']
+          assert base['emergencyIntake']['revision']=='2026-12-14-emergency-v1'
+          names={p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
+          names.update(['flow.html','mutsu-city.html','assets/site-acceptance-r1.js','assets/site-acquisition-r3.js','assets/pages/guest-request-acceptance-r1.js','assets/pages/guest-payment-success-acceptance-r1.js','assets/v2-stage1/compat-acceptance-r1.css','assets/v2-stage1/mutsu-lp-r2.css','assets/v2-stage1/operator-r1.css'])
+          names.update('assets/v2-stage1/'+n for n in ('site.css','details.css','site.js','compat.css'))
+          names.update('assets/v2-stage1/media/'+p.relative_to(src/'media').as_posix() for p in (src/'media').rglob('*') if p.is_file())
+          assert len(names)==142
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          with zipfile.ZipFile('akiya-pocket-site (2).zip') as z:
+              assert digest(Path('akiya-pocket-site (2).zip').read_bytes())==os.environ['ZIP_SHA'] and z.testzip() is None
+              entries=[i.filename for i in z.infolist() if not i.is_dir()]
+              assert len(entries)==34 and len(set(entries))==34
+              names.update(entries)
+          names.update(['assets/pages/emergency-intake-v1.js','emergency-checkout.html','assets/pages/emergency-checkout-v1.js','assets/pages/emergency-checkout-v1.css'])
+          assert len(names)==158 and sum(x.endswith('.html') and '/' not in x for x in names)==46
+          prior={**base['analyticsRepair']['changedPaths'],**base['emergencyIntake']['changedPaths'],**base['emergencyPayment']['changedPaths']}
+          def fetch(n):
+              for i in range(4):
+                  try:
+                      url=origin+'/'+urllib.parse.quote(n,safe='/')+'?payment-capture='+os.environ['GITHUB_RUN_ID']+'-'+str(i)
+                      with urllib.request.urlopen(urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'AkiyaPaymentRelease/1.0'}),timeout=30) as r:
+                          assert r.status==200 and urllib.parse.urlparse(r.geturl()).netloc==urllib.parse.urlparse(origin).netloc
+                          b=r.read()
+                      if n in prior:assert digest(b)==prior[n]['sha256'],('PRIOR_DRIFT',n)
+                      if n.endswith('.html'):assert b'<html' in b.lower(),n
+                      if n.endswith('.js'):assert b'<html' not in b[:500].lower(),n
+                      p=root/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b);return n,True
+                  except Exception as e:
+                      print('FETCH_RETRY',n,type(e).__name__,str(e)[:140]);time.sleep(1)
+              return n,False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool: res=list(pool.map(fetch,sorted(names-{'_headers','_redirects','DEPLOYMENT.json'})))
+          assert all(ok for n,ok in res),[n for n,ok in res if not ok]
+          shutil.copyfile(marker,root/'DEPLOYMENT.json')
+          assert {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}==names
+          print('PRESERVED_CURRENT_RELEASE',len(names),'files')
+          import re,subprocess
+          # Verify the prior private worker from its exact deployed commit (not a public fetch).
+          prev=os.environ['PREVIOUS_COMMIT']
+          prior_worker=subprocess.check_output(['git','show',prev+':scripts/akiya-emergency-payment-20261214/worker.mjs'])
+          assert digest(prior_worker)==base['emergencyPayment']['changedPaths']['_worker.js']['sha256']
+          (root/'_worker.js').write_bytes(prior_worker)
+          prev_routes=(json.dumps({'version':1,'include':['/api/emergency-payment/*'],'exclude':[]})+'\n').encode()
+          assert digest(prev_routes)==base['emergencyPayment']['changedPaths']['_routes.json']['sha256']
+          (root/'_routes.json').write_bytes(prev_routes)
+          src=Path('scripts/akiya-operational-repair-20261214')
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          before={p.relative_to(root).as_posix():sha(p) for p in root.rglob('*') if p.is_file()}
+          assert len(before)==160
+          updates={'assets/pages/emergency-intake-v1.js':'emergency-intake-v3.js','assets/pages/emergency-checkout-v1.js':'emergency-checkout-v2.js','assets/site-acquisition-r3.js':'site-acquisition-r5.js','_worker.js':'worker.mjs'}
+          changes={}
+          for n,s in updates.items():
+              p=root/n;p.write_bytes((src/s).read_bytes())
+              changes[n]={'sha256':sha(p),'previousSha256':before[n]}
+          # Change script cache versions only. No visible HTML content or style modifications.
+          assets=('assets/site-acquisition-r3.js','assets/pages/emergency-intake-v1.js','assets/pages/emergency-checkout-v1.js')
+          for p in root.rglob('*.html'):
+              h=p.read_text();out=h
+              for asset in assets:
+                  pattern=r'('+re.escape(asset)+r')(?:\?[^"\'\s<>]*)?(?=["\'])'
+                  out=re.sub(pattern,lambda m:m.group(1)+'?v=ops-r5',out)
+              if out!=h:
+                  n=p.relative_to(root).as_posix();p.write_text(out)
+                  changes[n]={'sha256':sha(p),'previousSha256':before[n]}
+          assert {'index.html','request.html','emergency-checkout.html'}<=set(changes)
+          routes=root/'_routes.json';routes.write_text(json.dumps({'version':1,'include':['/api/emergency-payment/*','/api/emergency-funnel/*'],'exclude':[]})+'\n')
+          changes['_routes.json']={'sha256':sha(routes),'previousSha256':before['_routes.json']}
+          marker=root/'DEPLOYMENT.json';obj=json.loads(marker.read_text())
+          obj['operationalRepair']={'revision':'2026-12-14-ops-r5','commit':os.environ['GITHUB_SHA'],'previousCanonicalCommit':prev,'scope':'readiness-aware intake copy and independent anonymous funnel transport; preserve payment','changedPaths':changes}
+          for n,v in changes.items():
+              if not n.startswith('_'):obj.setdefault('repairAssets',{})[n]=v['sha256']
+          marker.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n')
+          after={p.relative_to(root).as_posix():sha(p) for p in root.rglob('*') if p.is_file()}
+          assert set(after)==set(before)
+          assert {n for n in before if after[n]!=before[n]}==set(changes)|{'DEPLOYMENT.json'}
+          assert len(list(root.glob('*.html')))==46
+          print('ONLY_OPERATIONAL_SCOPE_CHANGED',len(changes), 'files')
+          PY
+          cp scripts/akiya-emergency-payment-20261214/test-worker.mjs scripts/akiya-operational-repair-20261214/test-worker.mjs
+          node scripts/akiya-operational-repair-20261214/test-worker.mjs
+          node --check dist/assets/site-acquisition-r3.js
+          node --check dist/assets/pages/emergency-intake-v1.js
+          node --check dist/assets/pages/emergency-checkout-v1.js
+          npm install --prefix "$RUNNER_TEMP/zip-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          node scripts/akiya-operational-repair-20261214/test-intake.cjs
+      - name: Confirm unchanged project and deploy guarded payment bridge
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project-gate.json"
+          jq -e --arg sha "$PREVIOUS_COMMIT" --arg id "$(cat "$RUNNER_TEMP/previous-id")" '.success and .result.production_branch=="main" and .result.canonical_deployment.id==$id and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project-gate.json" >/dev/null
+          npx --yes wrangler@4.119.0 pages deploy dist --project-name "$PROJECT" --branch main --commit-hash "$GITHUB_SHA" --commit-message 'Repair readiness copy and independent funnel tracking; preserve payment'
+      - name: Verify all public files, payment health and real anonymous tracking
+        id: parity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import concurrent.futures,json,os,urllib.request,urllib.parse,urllib.error,time
+          root=Path('dist');origin=os.environ['ORIGIN']
+          def get(rel,i=0):
+              url=origin+'/'+urllib.parse.quote(rel,safe='/')+'?payment-release='+os.environ['GITHUB_RUN_ID']+'-'+str(i)
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'AkiyaPaymentRelease/1.0','Cache-Control':'no-cache'}),timeout=30) as r:
+                  assert r.status==200
+                  return r.read()
+          for i in range(15):
+              try:
+                  if get('',i)==(root/'index.html').read_bytes():break
+              except Exception:pass
+              time.sleep(3)
+          else:raise RuntimeError('LIVE_HOME_MISMATCH')
+          files=[p for p in root.rglob('*') if p.is_file() and p.relative_to(root).as_posix() not in ('_headers','_redirects','_worker.js','_routes.json')]
+          def check(p):
+              rel=p.relative_to(root).as_posix()
+              for i in range(4):
+                  try:
+                      if get(rel,i)==p.read_bytes():return rel,True
+                  except Exception:pass
+                  time.sleep(1)
+              return rel,False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool: results=list(pool.map(check,files))
+          bad=[n for n,ok in results if not ok];assert not bad,bad
+          print('LIVE_PAYMENT_PARITY_PASS',len(files))
+          def read(path,body=None,headers={}):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(origin+path,data=body,headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36','Accept':'application/json','Cache-Control':'no-cache',**headers}),timeout=40) as r:return r.status,r.read()
+              except urllib.error.HTTPError as e:return e.code,e.read()
+          for i in range(8):
+              code,raw=read('/api/emergency-payment/health?probe='+os.environ['GITHUB_RUN_ID']+'-'+str(i),headers={'Origin':origin})
+              try:h=json.loads(raw)
+              except Exception:h={}
+              print('BRIDGE_HEALTH_ATTEMPT',i,code,str(h.get('build',''))[:60],str(h.get('stage',''))[:60],str(h.get('ready',''))[:10], 'json' if h else 'non_json')
+              if h.get('build')=='emergency-payment-v1' and (code==200 and h.get('ready') is True and h.get('amountJpy')==3480):break
+              time.sleep(3)
+          else:raise RuntimeError('BRIDGE_HEALTH_UNVERIFIED')
+          print('LIVE_BRIDGE_HEALTH',code,h.get('stage'))
+          code,raw=read('/api/emergency-payment/start',b'{}',{'Content-Type':'application/json','Origin':'https://invalid.example'})
+          assert code==403
+          print('LIVE_CROSS_ORIGIN_DENIED')
+          for path in ('/_worker.js','/_routes.json'):
+              code,raw=read(path)
+              assert b'AKIYA_EMERGENCY_PAYMENT_SERVICE' not in raw and b'/api/emergency-payment/*' not in raw
+          print('WORKER_SOURCE_NOT_EXPOSED')
+          # One explicit QA event and its retry, plus invalid/cross-origin probes.
+          e={'eventId':'EV-QA-OPS-'+os.environ['GITHUB_RUN_ID'],'anonymousId':'ANON-QA-OPS','sessionId':'SES-QA-OPS-'+os.environ['GITHUB_RUN_ID'],'eventType':'site_visit','page':'/','contentCategory':'funnel','contentId':'site','actionLabel':'page_view','value':'','source':'internal_qa','medium':'qa','campaign':'ops_r5','referrerHost':'','landingPage':'/','firstSource':'internal_qa','firstMedium':'qa','firstCampaign':'ops_r5','isQa':True}
+          hdr={'Origin':origin,'Content-Type':'application/json'}
+          code,raw=read('/api/emergency-funnel/event',json.dumps(e).encode(),hdr)
+          a=json.loads(raw);print('LIVE_FUNNEL_INSERT',code,a.get('ok'),a.get('duplicate'));assert code==200 and a.get('ok') is True
+          code,raw=read('/api/emergency-funnel/event',json.dumps(e).encode(),hdr)
+          a=json.loads(raw);print('LIVE_FUNNEL_RETRY',code,a.get('duplicate'));assert code==200 and a.get('duplicate') is True
+          bad=dict(e,eventId=e['eventId']+'-INVALID',customerEmail='qa@example.invalid')
+          code,raw=read('/api/emergency-funnel/event',json.dumps(bad).encode(),hdr);assert code==400
+          code,raw=read('/api/emergency-funnel/event',json.dumps(e).encode(),{**hdr,'Origin':'https://invalid.example'});assert code==403
+          print('LIVE_FUNNEL_PRIVACY_AND_ORIGIN_PASS')
+          PY
+      - name: Verify provisional intake in real live browser without payment
+        id: browser
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)" EMERGENCY_LIVE=1
+          node scripts/akiya-operational-repair-20261214/test-intake.cjs
+      - name: Roll back only this deployment if verification fails
+        if: ${{ always() && (steps.deploy.outcome == 'failure' || (steps.deploy.outcome == 'success' && (steps.parity.outcome != 'success' || steps.browser.outcome != 'success'))) }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          prev="$(cat "$RUNNER_TEMP/previous-id")"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/current.json"
+          current=$(jq -er '.result.canonical_deployment.id' "$RUNNER_TEMP/current.json")
+          if [ "$current" = "$prev" ]; then echo ROLLBACK_NOT_REQUIRED;exit 0;fi
+          jq -e --arg sha "$GITHUB_SHA" '.success and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/current.json" >/dev/null
+          curl -fsS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target/deployments/$prev/rollback" -o "$RUNNER_TEMP/rollback.json"
+          jq -e '.success' "$RUNNER_TEMP/rollback.json" >/dev/null
+          for i in $(seq 1 12); do
+            if curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/current.json" && jq -e --arg id "$prev" '.result.canonical_deployment.id==$id' "$RUNNER_TEMP/current.json" >/dev/null; then echo ROLLBACK_VERIFIED;exit 0;fi
+            sleep 3
+          done
+          echo ROLLBACK_NOT_VERIFIED;exit 1
+      - name: Verify current canonical production release
+        if: ${{ success() }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" -o "$RUNNER_TEMP/final.json"
+          jq -e --arg sha "$GITHUB_SHA" '.success and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/final.json" >/dev/null
+          echo PRODUCTION_CANONICAL_RELEASE_VERIFIED
+
+# Retry after correcting mobile CTA locator in regression test.
+
+# Retry with per-upstream network diagnostics and identical rollback gates.
+
+# Apply Worker-compatible manual redirect rejection and bound global fetch.
