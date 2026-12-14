@@ -10,7 +10,7 @@ async function jsonFetch(fetcher,url,init={}){
  const label=url.startsWith(AUTH)?'neon_auth':url.startsWith(DATA)?'neon_data':url.includes('/v1/account')?'stripe_account':url.includes('/v1/prices/')?'stripe_price':'stripe_checkout';
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
  try{
-  let r;try{r=await fetcher(url,{...init,signal:ctrl.signal,redirect:'error'})}catch(e){throw Error(label+'_network')}
+  let r;try{r=await fetcher(url,{...init,signal:ctrl.signal,redirect:'manual'})}catch(e){throw Error(label+'_network')}
   if(!r.ok)throw Error(label+'_'+r.status);
   try{return await r.json()}catch{throw Error(label+'_json')}
  }finally{clearTimeout(timer)}
@@ -52,7 +52,7 @@ async function verifyPaid(env,fetcher,rid,token,s,view){
  if(!r.ok||r.state!=='paid'||r.requestId!==rid||!r.confirmedAt)return bad('REVIEW_REQUIRED',409);
  return reply({ok:true,requestId:rid,paid:true,state:'paid',amountJpy:AMOUNT,confirmedAt:r.confirmedAt});
 }
-export async function handle(req,env,fetcher=fetch){
+export async function handle(req,env,fetcher=(url,init)=>globalThis.fetch(url,init)){
  const u=new URL(req.url),path=u.pathname;
  if(!path.startsWith('/api/emergency-payment/'))return env.ASSETS.fetch(req);
  if(u.origin!==ORIGIN)return bad('ORIGIN',403);
