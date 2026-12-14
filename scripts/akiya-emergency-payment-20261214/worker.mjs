@@ -7,13 +7,18 @@ const RID=/^EMR-[0-9]{8}-[A-F0-9]{32}$/, TOKEN=/^[a-f0-9]{64}$/, SESSION=/^cs_li
 const reply=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const bad=(code,status=400)=>reply({ok:false,code},status);
 async function jsonFetch(fetcher,url,init={}){
- const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),15000);
- try{const r=await fetcher(url,{...init,signal:ctrl.signal,redirect:'error'});if(!r.ok){const label=url.startsWith(AUTH)?'neon_auth':url.startsWith(DATA)?'neon_data':url.includes('/v1/account')?'stripe_account':url.includes('/v1/prices/')?'stripe_price':'stripe_checkout';throw Error(label+'_'+r.status)}return await r.json()}finally{clearTimeout(timer)}
+ const label=url.startsWith(AUTH)?'neon_auth':url.startsWith(DATA)?'neon_data':url.includes('/v1/account')?'stripe_account':url.includes('/v1/prices/')?'stripe_price':'stripe_checkout';
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
+ try{
+  let r;try{r=await fetcher(url,{...init,signal:ctrl.signal,redirect:'error'})}catch(e){throw Error(label+'_network')}
+  if(!r.ok)throw Error(label+'_'+r.status);
+  try{return await r.json()}catch{throw Error(label+'_json')}
+ }finally{clearTimeout(timer)}
 }
 function configured(env){return TOKEN.test(env.AKIYA_EMERGENCY_PAYMENT_SERVICE||'')&&/^(sk|rk)_live_[A-Za-z0-9_]{10,}$/.test(env.AKIYA_STRIPE_LIVE_SECRET_KEY||'')}
 async function rpc(env,fetcher,b){
  const a=await jsonFetch(fetcher,AUTH+'/token/anonymous',{headers:{Origin:ORIGIN}});
- const jwt=a.token||a.access_token||a.data?.token;if(typeof jwt!=='string'||jwt.split('.').length!==3)throw Error('AUTH');
+ const jwt=a.token||a.access_token||a.data?.token;if(typeof jwt!=='string'||jwt.split('.').length!==3)throw Error('neon_auth_token');
  return jsonFetch(fetcher,DATA+'/rpc/emergency_payment_service',{method:'POST',headers:{Origin:ORIGIN,Authorization:'Bearer '+jwt,'Content-Type':'application/json'},body:JSON.stringify({p_service:env.AKIYA_EMERGENCY_PAYMENT_SERVICE,p_action:b.action,p_request_id:b.rid||'',p_token:b.token||'',p_session_id:b.sessionId||'',p_payment_intent:b.intentId||'',p_paid_epoch:b.paidEpoch??null})});
 }
 async function stripe(env,fetcher,path,form,key){
@@ -59,7 +64,7 @@ export async function handle(req,env,fetcher=fetch){
    if(!configured(env))return reply({ok:false,ready:false,build:BUILD,stage:'stripe_binding'},503);
    const ready=await accountReady(env,fetcher);
    return reply({ok:ready,ready,build:BUILD,amountJpy:AMOUNT,stage:ready?'ready':'stripe_account'},ready?200:503);
-  }catch(e){const stage=/^(neon_auth|neon_data|stripe_account|stripe_price)_[1-5][0-9]{2}$/.test(e?.message||'')?e.message:'upstream_network';return reply({ok:false,ready:false,build:BUILD,stage},503)}
+  }catch(e){const stage=/^(neon_auth|neon_data|stripe_account|stripe_price)_([1-5][0-9]{2}|network|json|token)$/.test(e?.message||'')?e.message:'upstream_network';return reply({ok:false,ready:false,build:BUILD,stage},503)}
  }
  if(req.method!=='POST'||req.headers.get('Origin')!==ORIGIN||!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||''))return bad('METHOD_OR_ORIGIN',403);
  const action=path.slice('/api/emergency-payment/'.length);
