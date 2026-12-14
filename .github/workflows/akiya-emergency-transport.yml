@@ -1,0 +1,52 @@
+name: Akiya free emergency intake transport QA
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-emergency-transport.yml']
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AUTH: https://ep-crimson-haze-bivnvjfx.neonauth.c-5.ap-southeast-1.aws.neon.tech/akiyadb/auth
+      DATA: https://ep-crimson-haze-bivnvjfx.apirest.c-5.ap-southeast-1.aws.neon.tech/akiyadb/rest/v1
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+    steps:
+      - name: Verify anonymous token, scoped RPC, idempotency and read denial
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/result.json"
+          code=$(curl -sS --max-time 45 -H "Origin: $ORIGIN" "$AUTH/token/anonymous" -o "$f" -w '%{http_code}')
+          echo "ANONYMOUS_TOKEN_HTTP=$code"
+          if [ "$code" != 200 ]; then jq -c '{code,message,error}' "$f"; exit 1; fi
+          jwt=$(jq -er '.token // .access_token // .data.token' "$f")
+          echo "::add-mask::$jwt"
+          rm -f "$f"
+          rpc() {
+            curl -sS --max-time 45 -H "Origin: $ORIGIN" -H "Authorization: Bearer $jwt" -H "Content-Type: application/json" -d "$2" "$DATA/rpc/$1" -o "$f" -w '%{http_code}'
+          }
+          code=$(rpc emergency_intake_health '{}')
+          echo "HEALTH_HTTP=$code"; test "$code" = 200; jq -e '.ok==true and .version=="emergency-intake-v1"' "$f" >/dev/null
+          code=$(rpc emergency_intake_submit '{"p_token":"bad","p_details":{}}')
+          echo "INVALID_HTTP=$code"; test "$code" = 200; jq -e '.ok==false and .code=="INVALID_REQUEST"' "$f" >/dev/null
+          tok=$(printf 'akiya-internal-qa-20261214-only' | sha256sum | cut -d' ' -f1)
+          payload=$(jq -cn --arg t "$tok" '{p_token:$t,p_details:{customerName:"内部QA・実依頼なし",customerEmail:"qa-akiya-emergency@example.invalid",propertyAddress:"青森県青森市・内部QA（実在物件なし）",requestRelationship:"所有者本人",accessPermission:"所有者本人として頼む",requestConsent:"yes",requestNotes:"内部QAのみ・課金禁止"}}')
+          code=$(rpc emergency_intake_submit "$payload")
+          echo "QA_SUBMIT_HTTP=$code"
+          if [ "$code" != 200 ]; then jq -c '{code,message}' "$f"; exit 1; fi
+          jq -e '.ok==true and .status=="provisional" and .payment=="not_charged" and (.requestId|test("^EMR-[0-9]{8}-[A-F0-9]{32}$"))' "$f" >/dev/null
+          rid=$(jq -r .requestId "$f")
+          code=$(rpc emergency_intake_submit "$payload"); test "$code" = 200
+          jq -e --arg rid "$rid" '.ok==true and .requestId==$rid' "$f" >/dev/null
+          altered=$(jq -c '.p_details.requestNotes="changed QA only"' <<<"$payload")
+          code=$(rpc emergency_intake_submit "$altered"); test "$code" = 200
+          jq -e '.ok==false and .code=="RETRY_CONFLICT"' "$f" >/dev/null
+          echo "IDEMPOTENCY_AND_CONFLICT_PASS $rid"
+          code=$(curl -sS --max-time 45 -H "Origin: $ORIGIN" -H "Authorization: Bearer $jwt" -H 'Accept-Profile: intake_private' "$DATA/requests?select=*" -o "$f" -w '%{http_code}')
+          case "$code" in 400|401|403|404|406) echo "PRIVATE_READ_DENIED_HTTP=$code";; *) echo "READ_DENIAL_FAILED_HTTP=$code";exit 1;;esac
+          code=$(curl -sS --max-time 45 -H "Origin: $ORIGIN" -H "Content-Type: application/json" -d '{}' "$DATA/rpc/emergency_intake_health" -o "$f" -w '%{http_code}')
+          echo "NO_AUTH_HTTP=$code"; test "$code" = 401
+          rm -f "$f"
+          echo "TRANSPORT_QA_PASS"
