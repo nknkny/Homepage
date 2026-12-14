@@ -8,7 +8,7 @@ const reply=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Con
 const bad=(code,status=400)=>reply({ok:false,code},status);
 async function jsonFetch(fetcher,url,init={}){
  const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),15000);
- try{const r=await fetcher(url,{...init,signal:ctrl.signal,redirect:'error'});if(!r.ok)throw Error('UPSTREAM');return await r.json()}finally{clearTimeout(timer)}
+ try{const r=await fetcher(url,{...init,signal:ctrl.signal,redirect:'error'});if(!r.ok){const label=url.startsWith(AUTH)?'neon_auth':url.startsWith(DATA)?'neon_data':url.includes('/v1/account')?'stripe_account':url.includes('/v1/prices/')?'stripe_price':'stripe_checkout';throw Error(label+'_'+r.status)}return await r.json()}finally{clearTimeout(timer)}
 }
 function configured(env){return TOKEN.test(env.AKIYA_EMERGENCY_PAYMENT_SERVICE||'')&&/^(sk|rk)_live_[A-Za-z0-9_]{10,}$/.test(env.AKIYA_STRIPE_LIVE_SECRET_KEY||'')}
 async function rpc(env,fetcher,b){
@@ -59,7 +59,7 @@ export async function handle(req,env,fetcher=fetch){
    if(!configured(env))return reply({ok:false,ready:false,build:BUILD,stage:'stripe_binding'},503);
    const ready=await accountReady(env,fetcher);
    return reply({ok:ready,ready,build:BUILD,amountJpy:AMOUNT,stage:ready?'ready':'stripe_account'},ready?200:503);
-  }catch{return reply({ok:false,ready:false,build:BUILD,stage:'upstream'},503)}
+  }catch(e){const stage=/^(neon_auth|neon_data|stripe_account|stripe_price)_[1-5][0-9]{2}$/.test(e?.message||'')?e.message:'upstream_network';return reply({ok:false,ready:false,build:BUILD,stage},503)}
  }
  if(req.method!=='POST'||req.headers.get('Origin')!==ORIGIN||!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||''))return bad('METHOD_OR_ORIGIN',403);
  const action=path.slice('/api/emergency-payment/'.length);
