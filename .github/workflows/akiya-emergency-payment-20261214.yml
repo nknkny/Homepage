@@ -224,3 +224,5 @@ jobs:
           echo PRODUCTION_CANONICAL_RELEASE_VERIFIED
 
 # Retry after correcting mobile CTA locator in regression test.
+
+# Retry with per-upstream network diagnostics and identical rollback gates.
