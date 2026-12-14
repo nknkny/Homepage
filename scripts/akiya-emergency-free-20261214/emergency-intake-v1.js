@@ -1,0 +1,116 @@
+'use strict';
+(function(){
+  const f=document.getElementById('requestForm'), status=document.getElementById('requestStatus');
+  if(!f||!status)return;
+  const primary='https://fpgtwgtoqtokpitzlbie.supabase.co/functions/v1/';
+  const auth='https://ep-crimson-haze-bivnvjfx.neonauth.c-5.ap-southeast-1.aws.neon.tech/akiyadb/auth';
+  const api='https://ep-crimson-haze-bivnvjfx.apirest.c-5.ap-southeast-1.aws.neon.tech/akiyadb/rest/v1';
+  const key='akiya_emergency_intake_retry_v1';
+  let mode='checking',probePromise=null,probeAt=0,active=false,finished=false,allowNext=false,memoryToken='',normalAttempted=false;
+  const allowed=['customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','accessPermission','preferredDate1','preferredDate2','propertyStatus','requestNotes','requestConsent','website'];
+  const notice=document.createElement('div');
+  notice.id='akiyaEmergencyNotice';
+  notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');notice.hidden=true;
+  notice.className='req-sec';
+  const title=document.createElement('strong');title.textContent='オンライン受付の臨時対応';
+  const copy=document.createElement('p');
+  copy.textContent='現在、通常の受付・決済システムに一時的な障害が発生しています。下のフォームからご依頼をお預かりできます。料金はかからず、契約はまだ成立しません。お支払い方法は復旧後にご案内します。';
+  const contact=document.createElement('p');
+  const mail=document.createElement('a');mail.href='mailto:akiyapocket@gmail.com?subject='+encodeURIComponent('空家ポケット 臨時依頼');mail.textContent='メールで依頼する';
+  const phone=document.createElement('a');phone.href='tel:09010643213';phone.textContent='090-1064-3213';
+  contact.append(mail,document.createTextNode(' ／ 電話：'),phone,document.createTextNode('（平日9:00～18:00）'));
+  notice.append(title,copy,contact);f.before(notice);
+  const button=f.querySelector('button[type="submit"]'),normalLabel=button?.textContent||'この内容で送る';
+  function showMode(next){
+    if(finished)return;mode=next;
+    f.dataset.intakeMode=next;
+    notice.hidden=next!=='backup';
+    if(button)button.textContent=next==='backup'?'この内容で仮受付する':normalLabel;
+  }
+  function message(text,ok){if(window.AkiyaUI&&typeof AkiyaUI.show==='function')AkiyaUI.show(status,text,!!ok);else status.textContent=text;status.scrollIntoView({behavior:'smooth',block:'center'});}
+  function busy(value){if(button){if(window.AkiyaUI&&typeof AkiyaUI.busy==='function')AkiyaUI.busy(button,value);else button.disabled=value;}}
+  async function timed(url,init,ms){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),ms);try{return await fetch(url,{...init,signal:ctrl.signal,cache:'no-store',credentials:'omit'})}finally{clearTimeout(timer)}}
+  async function primaryReady(){
+    try{
+      const results=await Promise.all(['akiya-pocket-api','akiya-pocket-payment-api'].map(async slug=>{
+        const r=await timed(primary+slug,{method:'GET'},5000);
+        if(!r.ok)return false;
+        const d=await r.json();
+        return d.ok===true&&d.ready===true&&typeof d.buildVersion==='string'&&(slug!=='akiya-pocket-payment-api'||d.amountJpy===3480);
+      }));
+      return results.every(Boolean);
+    }catch{return false}
+  }
+  async function probe(force=false){
+    if(probePromise)return probePromise;
+    if(!force&&probeAt&&Date.now()-probeAt<15000)return mode;
+    probePromise=(async()=>{const ok=await primaryReady();probeAt=Date.now();showMode(ok?'normal':'backup');return mode;})();
+    try{return await probePromise}finally{probePromise=null}
+  }
+  function visible(){return !f.closest('[hidden]')&&f.getClientRects().length>0;}
+  function checkVisible(){if(visible()&&!finished&&!active)void probe()}
+  window.addEventListener('hashchange',checkVisible);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkVisible()});
+  const view=f.closest('.view[data-view]');
+  if(view&&typeof MutationObserver==='function')new MutationObserver(checkVisible).observe(view,{attributes:true,attributeFilter:['hidden']});
+  checkVisible();
+  function token(){
+    let t=memoryToken;
+    try{t=sessionStorage.getItem(key)||t}catch{}
+    if(!/^[a-f0-9]{64}$/.test(t||'')){const b=new Uint8Array(32);crypto.getRandomValues(b);t=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');}
+    memoryToken=t;try{sessionStorage.setItem(key,t)}catch{}
+    return t;
+  }
+  function detail(){
+    const fd=new FormData(f),p={};
+    for(const name of allowed)p[name]=String(fd.get(name)||'');
+    return p;
+  }
+  const errors={
+    INVALID_REQUEST:'入力内容をご確認ください。',
+    INVALID_FIELDS:'必須項目・メールアドレス・青森市またはむつ市の住所をご確認ください。',
+    DATE_INVALID:'希望日をご確認ください。',
+    RATE_LIMIT:'受付が混み合っています。時間をおいて再度お試しいただくか、上の電話・メールへご連絡ください。',
+    RETRY_CONFLICT:'前回送信した内容と異なります。二重受付を防ぐため、上の電話・メールへご連絡ください。'
+  };
+  async function backup(){
+    const details=detail(),retry=token();
+    const a=await timed(auth+'/token/anonymous',{method:'GET'},15000);
+    if(!a.ok)throw Error('AUTH');
+    const j=await a.json(),jwt=j.token||j.access_token||j.data?.token;
+    if(typeof jwt!=='string'||jwt.split('.').length!==3)throw Error('AUTH');
+    const r=await timed(api+'/rpc/emergency_intake_submit',{method:'POST',headers:{Authorization:'Bearer '+jwt,'Content-Type':'application/json'},body:JSON.stringify({p_token:retry,p_details:details})},20000);
+    if(!r.ok)throw Error('TRANSPORT');
+    const d=await r.json();
+    if(d.ok!==true){message(errors[d.code]||'仮受付できませんでした。上の電話・メールへご連絡ください。');return;}
+    if(!/^EMR-[0-9]{8}-[A-F0-9]{32}$/.test(d.requestId||'')||d.status!=='provisional'||d.payment!=='not_charged')throw Error('RESPONSE');
+    finished=true;f.dataset.intakeMode='accepted';
+    // Keep the retry token for a page reload or a lost response. No personal details are stored in it.
+    for(const el of f.querySelectorAll('input,select,textarea,button'))el.disabled=true;
+    if(button)button.textContent='仮受付済み';
+    message('ご依頼を仮受付しました。受付番号：'+d.requestId+'。お支払い・契約はまだ成立していません。内容確認後にご案内します。',true);
+  }
+  // Intercept before the original form handler. A confirmed healthy primary is handled exactly as before.
+  // Once a primary submission has begun, do not switch automatically: its result may be unknown.
+  f.addEventListener('submit',async ev=>{
+    if(allowNext){allowNext=false;normalAttempted=true;return}
+    if(finished||active){ev.preventDefault();ev.stopImmediatePropagation();return}
+    if(normalAttempted){return}
+    ev.preventDefault();ev.stopImmediatePropagation();
+    if(!f.reportValidity())return;
+    active=true;busy(true);
+    try{
+      const chosen=await probe(true);
+      if(chosen==='normal'){
+        active=false;busy(false);allowNext=true;
+        try{f.requestSubmit(ev.submitter||button||undefined)}finally{allowNext=false}
+        return;
+      }
+      // No normal request was posted, so the isolated backup cannot duplicate a primary submission from this attempt.
+      await backup();
+    }catch{
+      showMode('backup');
+      message('通信結果を確認できませんでした。入力内容は残っています。同じ内容で再度お試しいただくか、上の電話・メールへご連絡ください。');
+    }finally{active=false;if(!finished)busy(false)}
+  },true);
+})();
