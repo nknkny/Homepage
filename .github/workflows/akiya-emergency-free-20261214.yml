@@ -203,8 +203,8 @@ jobs:
           changed={}
           for p in root.rglob('*.html'):
               h=p.read_text()
-              if not re.search(r'id=["']requestForm["']',h):continue
-              pat=r'(<script\b[^>]*src=["'][^"']*assets/pages/guest-request-acceptance-r1\.js(?:\?[^"']*)?["'][^>]*>\s*</script>)'
+              if not re.search(r"""id=["']requestForm["']""",h):continue
+              pat=r"""(<script\b[^>]*src=["'][^"']*assets/pages/guest-request-acceptance-r1\.js(?:\?[^"']*)?["'][^>]*>\s*</script>)"""
               replacement='<script src="'+origin+'/'+new+'"></script>\n'
               out,n=re.subn(pat,lambda m:replacement+m.group(1),h)
               assert n==1,('FORM_HANDLER_UNEXPECTED',str(p),n)
