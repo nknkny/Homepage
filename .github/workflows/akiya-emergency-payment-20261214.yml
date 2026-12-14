@@ -167,13 +167,13 @@ jobs:
           print('LIVE_PAYMENT_PARITY_PASS',len(files))
           def read(path,body=None,headers={}):
               try:
-                  with urllib.request.urlopen(urllib.request.Request(origin+path,data=body,headers=headers),timeout=40) as r:return r.status,r.read()
+                  with urllib.request.urlopen(urllib.request.Request(origin+path,data=body,headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36','Accept':'application/json','Cache-Control':'no-cache',**headers}),timeout=40) as r:return r.status,r.read()
               except urllib.error.HTTPError as e:return e.code,e.read()
           for i in range(8):
-              code,raw=read('/api/emergency-payment/health')
+              code,raw=read('/api/emergency-payment/health?probe='+os.environ['GITHUB_RUN_ID']+'-'+str(i),headers={'Origin':origin})
               try:h=json.loads(raw)
               except Exception:h={}
-              print('BRIDGE_HEALTH_ATTEMPT',i,code,str(h.get('build',''))[:60],str(h.get('stage',''))[:60],str(h.get('ready',''))[:10])
+              print('BRIDGE_HEALTH_ATTEMPT',i,code,str(h.get('build',''))[:60],str(h.get('stage',''))[:60],str(h.get('ready',''))[:10], 'json' if h else 'non_json')
               if h.get('build')=='emergency-payment-v1' and (code==200 and h.get('ready') is True and h.get('amountJpy')==3480):break
               time.sleep(3)
           else:raise RuntimeError('BRIDGE_HEALTH_UNVERIFIED')
