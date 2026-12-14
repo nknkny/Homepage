@@ -226,3 +226,5 @@ jobs:
 # Retry after correcting mobile CTA locator in regression test.
 
 # Retry with per-upstream network diagnostics and identical rollback gates.
+
+# Apply Worker-compatible manual redirect rejection and bound global fetch.
