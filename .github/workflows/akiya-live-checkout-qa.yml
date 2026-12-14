@@ -1,0 +1,23 @@
+name: Akiya real unpaid checkout path QA
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-live-checkout-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      QA_SEED: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise real checkout without payment or card details
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/zip-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          node scripts/akiya-emergency-payment-20261214/test-live-checkout.cjs
