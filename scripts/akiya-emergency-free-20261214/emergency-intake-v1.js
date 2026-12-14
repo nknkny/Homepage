@@ -111,12 +111,12 @@
     if(finished||active){ev.preventDefault();ev.stopImmediatePropagation();return}
     ev.preventDefault();ev.stopImmediatePropagation();
     if(!f.reportValidity())return;
-    active=true;busy(true);
+    active=true;busy(true);let delegated=false;
     try{
       const chosen=await probe(true);
       if(normalAttempted&&chosen!=='normal'){rejectUncertain();return}
       if(chosen==='normal'){
-        active=false;busy(false);allowNext=true;
+        active=false;busy(false);allowNext=true;delegated=true;
         try{f.requestSubmit(ev.submitter||button||undefined)}finally{allowNext=false}
         return;
       }
@@ -125,6 +125,6 @@
     }catch{
       showMode('backup');
       message('通信結果を確認できませんでした。入力内容は残っています。同じ内容で再度お試しいただくか、上の電話・メールへご連絡ください。');
-    }finally{active=false;if(!finished)busy(false)}
+    }finally{active=false;if(!finished&&!delegated)busy(false)}
   },true);
 })();
