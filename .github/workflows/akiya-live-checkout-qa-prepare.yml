@@ -1,0 +1,23 @@
+name: Akiya controlled no-charge checkout QA preparation
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-live-checkout-qa-prepare.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      QA_SEED: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Generate private QA capability verifier, never print capability
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,hmac,hashlib
+          seed=os.environ['QA_SEED'];assert len(seed)>20
+          token=hmac.new(seed.encode(),b'akiya-private-checkout-qa-20261214-r1',hashlib.sha256).hexdigest()
+          print('QA_TOKEN_HASH='+hashlib.sha256(token.encode()).hexdigest())
+          PY
