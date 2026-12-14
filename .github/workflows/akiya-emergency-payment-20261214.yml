@@ -37,9 +37,6 @@ jobs:
           jq -c '(.result.deployment_configs.production.env_vars // {}) | to_entries | map({name:.key,type:.value.type})' "$RUNNER_TEMP/project.json"
           jq -e '.result.deployment_configs.production.env_vars.AKIYA_STRIPE_LIVE_SECRET_KEY.type=="secret_text" and .result.deployment_configs.production.env_vars.AKIYA_EMERGENCY_PAYMENT_SERVICE.type=="secret_text"' "$RUNNER_TEMP/project.json" >/dev/null
           echo PAYMENT_SECRET_BINDINGS_PRESENT
-          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects?per_page=100" -o "$RUNNER_TEMP/pages-inventory.json"
-          jq -c '{projects:[.result[] | {name,subdomain,production_branch}],pages:.result_info.total_pages}' "$RUNNER_TEMP/pages-inventory.json"
-          rm -f "$RUNNER_TEMP/pages-inventory.json"
           jq -r '.result.canonical_deployment.id' "$RUNNER_TEMP/project.json" > "$RUNNER_TEMP/previous-id"
           rm -f "$RUNNER_TEMP/project.json"
           curl -fsSL --max-time 30 "$ORIGIN/DEPLOYMENT.json?intake=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/previous-marker.json"
