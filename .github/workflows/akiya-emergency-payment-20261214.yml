@@ -33,6 +33,7 @@ jobs:
           target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
           curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project.json"
           jq -e --arg p "$PROJECT" --arg sha "$PREVIOUS_COMMIT" '.success==true and .result.name==$p and .result.production_branch=="main" and .result.source==null and (.result.canonical_deployment.id|type=="string" and length>0) and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -e '.result.deployment_configs.production.env_vars.AKIYA_EMERGENCY_PAYMENT_SERVICE.type=="secret_text"' "$RUNNER_TEMP/project.json" >/dev/null
           jq -r '.result.canonical_deployment.id' "$RUNNER_TEMP/project.json" > "$RUNNER_TEMP/previous-id"
           rm -f "$RUNNER_TEMP/project.json"
           curl -fsSL --max-time 30 "$ORIGIN/DEPLOYMENT.json?intake=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/previous-marker.json"
@@ -169,6 +170,7 @@ jobs:
               code,raw=read('/api/emergency-payment/health')
               try:h=json.loads(raw)
               except Exception:h={}
+              print('BRIDGE_HEALTH_ATTEMPT',i,code,str(h.get('build',''))[:60],str(h.get('stage',''))[:60],str(h.get('ready',''))[:10])
               if h.get('build')=='emergency-payment-v1' and ((code==503 and h.get('stage')=='stripe_binding') or (code==200 and h.get('ready') is True and h.get('amountJpy')==3480)):break
               time.sleep(3)
           else:raise RuntimeError('BRIDGE_HEALTH_UNVERIFIED')
