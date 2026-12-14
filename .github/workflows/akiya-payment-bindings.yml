@@ -1,0 +1,43 @@
+name: Akiya payment bridge secure binding preparation
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-payment-bindings.yml']
+permissions:
+  contents: read
+concurrency:
+  group: akiya-payment-bindings
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check exact project and prepare dedicated encrypted service binding
+        run: |
+          set -euo pipefail
+          umask 077
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/akiya-pocket-aomori"
+          f="$RUNNER_TEMP/project.json"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$f"
+          jq -e '.success==true and .result.name=="akiya-pocket-aomori" and .result.production_branch=="main"' "$f" >/dev/null
+          echo "Production binding names (not values):"
+          jq -c '(.result.deployment_configs.production.env_vars // {}) | to_entries | map({name:.key,type:.value.type})' "$f"
+          if jq -e '(.result.deployment_configs.production.env_vars // {}) | has("AKIYA_EMERGENCY_PAYMENT_SERVICE")' "$f" >/dev/null;then
+            echo "SERVICE_ALREADY_EXISTS_NO_ROTATION";exit 1
+          fi
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          h=$(printf '%s' "$key" | sha256sum | cut -d' ' -f1)
+          printf '%s' "$key" | jq -Rs '{deployment_configs:{production:{env_vars:{AKIYA_EMERGENCY_PAYMENT_SERVICE:{type:"secret_text",value:.}}}}}' > "$RUNNER_TEMP/body.json"
+          code=$(curl -sS --max-time 30 -X PATCH -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/body.json" "$target" -o "$f" -w '%{http_code}')
+          rm -f "$RUNNER_TEMP/body.json"
+          echo "BINDING_HTTP=$code"
+          test "$code" = 200
+          jq -e '.success and .result.deployment_configs.production.env_vars.AKIYA_EMERGENCY_PAYMENT_SERVICE.type=="secret_text"' "$f" >/dev/null
+          rm -f "$f"
+          echo "SERVICE_HASH=$h"
+          echo "BINDING_CREATED_WITHOUT_DEPLOYMENT"
