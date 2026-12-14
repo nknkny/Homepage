@@ -1,0 +1,23 @@
+name: Akiya emergency payment bridge isolated verification
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-payment-bridge-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Syntax check and isolated payment regression (no live payments)
+        run: |
+          set -euo pipefail
+          d=scripts/akiya-emergency-payment-20261214
+          node --check "$d/worker.mjs"
+          node --check "$d/emergency-checkout-v1.js"
+          node --check "$d/emergency-intake-v2.js"
+          node "$d/test-worker.mjs"
