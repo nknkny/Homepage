@@ -62,6 +62,8 @@ jobs:
           with zipfile.ZipFile('akiya-pocket-site (2).zip') as z:
               assert sha(Path('akiya-pocket-site (2).zip').read_bytes())==os.environ['ZIP_SHA']
               overlap={i.filename:sha(z.read(i)) for i in z.infolist() if not i.is_dir()}
+          prior=base.get('analyticsRepair',{}).get('changedPaths',{})
+          assert set(prior)=={'assets/site-acquisition-r3.js','assets/pages/guest-request-acceptance-r1.js'}
           # ZIP files will be independently compared against current production after overlay.
           # For all retained files, capture exact currently published bytes; no HTML transformation.
           def fetch(n):
@@ -71,7 +73,8 @@ jobs:
                       with urllib.request.urlopen(req,timeout=25) as r:
                           assert r.status==200 and urllib.parse.urlparse(r.geturl()).netloc==urllib.parse.urlparse(origin).netloc
                           b=r.read()
-                      if n in overlap: assert sha(b)==overlap[n],('ZIP_DRIFT',n)
+                      if n in prior: assert sha(b)==prior[n]['sha256'],('PRIOR_ANALYTICS_DRIFT',n)
+                      elif n in overlap: assert sha(b)==overlap[n],('ZIP_DRIFT',n)
                       if n.endswith('.html'):assert b'<html' in b.lower(),n
                       if n.endswith('.js'):assert b'<html' not in b[:500].lower(),n
                       p=root/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
@@ -101,6 +104,9 @@ jobs:
           from pathlib import Path,PurePosixPath
           from html.parser import HTMLParser
           root=Path('dist'); path=Path('akiya-pocket-site (2).zip')
+          marker=json.loads((root/'DEPLOYMENT.json').read_text())
+          prior=marker['analyticsRepair']['changedPaths']
+          assert set(prior)=={'assets/site-acquisition-r3.js','assets/pages/guest-request-acceptance-r1.js'}
           digest=lambda b:hashlib.sha256(b).hexdigest()
           assert digest(path.read_bytes())==os.environ['ZIP_SHA'],'ZIP SHA256 mismatch'
           before={p.relative_to(root).as_posix():digest(p.read_bytes()) for p in root.rglob('*') if p.is_file()}
@@ -114,7 +120,11 @@ jobs:
                   n=PurePosixPath(i.filename)
                   assert not n.is_absolute() and '..' not in n.parts and '\\' not in i.filename and not stat.S_ISLNK(i.external_attr>>16)
                   assert len(n.parts)==1 or n.parts[0]=='assets'
-                  p=root/i.filename;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(i))
+                  p=root/i.filename
+                  if i.filename in prior:
+                      assert digest(p.read_bytes())==prior[i.filename]['sha256']
+                      continue
+                  p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(i))
                   assert digest(p.read_bytes())==digest(z.read(i))
           after={p.relative_to(root).as_posix():digest(p.read_bytes()) for p in root.rglob('*') if p.is_file()}
           assert set(before)<=set(after)
