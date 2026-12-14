@@ -1,0 +1,33 @@
+name: Akiya payment RPC connectivity check
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-payment-rpc-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      AUTH: https://ep-crimson-haze-bivnvjfx.neonauth.c-5.ap-southeast-1.aws.neon.tech/akiyadb/auth
+      DATA: https://ep-crimson-haze-bivnvjfx.apirest.c-5.ap-southeast-1.aws.neon.tech/akiyadb/rest/v1
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+    steps:
+      - name: Verify live RPC is reachable but rejects incorrect service proof
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/result.json"
+          code=$(curl -sS --max-time 30 -H "Origin: $ORIGIN" "$AUTH/token/anonymous" -o "$f" -w '%{http_code}')
+          echo "AUTH_HTTP=$code"; test "$code" = 200
+          jwt=$(jq -er '.token // .access_token // .data.token' "$f")
+          echo "::add-mask::$jwt"
+          key=$(printf '%064d' 0)
+          body=$(jq -cn --arg t "$key" '{p_service:$t,p_action:"health",p_request_id:"",p_token:"",p_session_id:"",p_payment_intent:"",p_paid_epoch:null}')
+          code=$(curl -sS --max-time 30 -H "Origin: $ORIGIN" -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' -d "$body" "$DATA/rpc/emergency_payment_service" -o "$f" -w '%{http_code}')
+          echo "PAYMENT_RPC_HTTP=$code"
+          jq -c '{ok,code,message}' "$f"
+          test "$code" = 200
+          jq -e '.ok==false and .code=="SERVICE_DENIED"' "$f" >/dev/null
+          rm -f "$f"
+          echo "PAYMENT_RPC_DENIES_INVALID_SECRET"
