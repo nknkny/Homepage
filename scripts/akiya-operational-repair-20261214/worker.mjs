@@ -62,7 +62,7 @@ async function funnelEvent(req,env,fetcher){
   const jwt=a.token||a.access_token||a.data?.token;if(typeof jwt!=='string'||jwt.split('.').length!==3)return bad('UNAVAILABLE',503);
   const d=await jsonFetch(fetcher,DATA+'/rpc/emergency_funnel_event',{method:'POST',headers:{Origin:ORIGIN,Authorization:'Bearer '+jwt,'Content-Type':'application/json'},body:JSON.stringify({p_service:env.AKIYA_EMERGENCY_PAYMENT_SERVICE,p_event:e})});
   return reply(d,d.ok===true?200:d.code==='RATE_LIMIT'?429:400);
- }catch{return bad('UNAVAILABLE',503)}
+ }catch(e){const stage=/^(neon_auth|neon_data)_([1-5][0-9]{2}|network|json)$/.test(e?.message||'')?e.message:'upstream';return reply({ok:false,code:'UNAVAILABLE',stage},503)}
 }
 export async function handle(req,env,fetcher=(url,init)=>globalThis.fetch(url,init)){
  const u=new URL(req.url),path=u.pathname;
