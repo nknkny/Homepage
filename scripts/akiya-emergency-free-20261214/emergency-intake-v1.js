@@ -6,7 +6,13 @@
   const auth='https://ep-crimson-haze-bivnvjfx.neonauth.c-5.ap-southeast-1.aws.neon.tech/akiyadb/auth';
   const api='https://ep-crimson-haze-bivnvjfx.apirest.c-5.ap-southeast-1.aws.neon.tech/akiyadb/rest/v1';
   const key='akiya_emergency_intake_retry_v1';
-  let mode='checking',probePromise=null,probeAt=0,active=false,finished=false,allowNext=false,memoryToken='',normalAttempted=false;
+  let mode='checking',probePromise=null,probeAt=0,active=false,finished=false,allowNext=false,memoryToken='',normalAttempted=false,backupAttempted=false;
+  const receiptKey=key+'_receipt';
+  function readStorage(k){try{return sessionStorage.getItem(k)||''}catch{return ''}}
+  function writeStorage(k,v){try{sessionStorage.setItem(k,v)}catch{}}
+  function removeStorage(k){try{sessionStorage.removeItem(k)}catch{}}
+  normalAttempted=/^[a-f0-9]{64}$/.test(readStorage('akiya_guest_request_retry_v1'));
+  backupAttempted=/^[a-f0-9]{64}$/.test(readStorage(key));
   const allowed=['customerName','customerEmail','customerPhone','propertyAddress','requestRelationship','accessPermission','preferredDate1','preferredDate2','propertyStatus','requestNotes','requestConsent','website'];
   const notice=document.createElement('div');
   notice.id='akiyaEmergencyNotice';
@@ -28,7 +34,7 @@
     if(button)button.textContent=next==='backup'?'この内容で仮受付する':normalLabel;
   }
   function message(text,ok){if(window.AkiyaUI&&typeof AkiyaUI.show==='function')AkiyaUI.show(status,text,!!ok);else status.textContent=text;status.scrollIntoView({behavior:'smooth',block:'center'});}
-  function busy(value){if(button){if(window.AkiyaUI&&typeof AkiyaUI.busy==='function')AkiyaUI.busy(button,value);else button.disabled=value;}}
+  function busy(value){if(button){button.disabled=value;if(!finished)button.textContent=value?'通信中…':(mode==='backup'?'この内容で仮受付する':normalLabel);}}
   async function timed(url,init,ms){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),ms);try{return await fetch(url,{...init,signal:ctrl.signal,cache:'no-store',credentials:'omit'})}finally{clearTimeout(timer)}}
   async function primaryReady(){
     try{
@@ -42,6 +48,7 @@
     }catch{return false}
   }
   async function probe(force=false){
+    if(backupAttempted){showMode('backup');return 'backup'}
     if(probePromise)return probePromise;
     if(!force&&probeAt&&Date.now()-probeAt<15000)return mode;
     probePromise=(async()=>{const ok=await primaryReady();probeAt=Date.now();showMode(ok?'normal':'backup');return mode;})();
@@ -74,7 +81,7 @@
     RETRY_CONFLICT:'前回送信した内容と異なります。二重受付を防ぐため、上の電話・メールへご連絡ください。'
   };
   async function backup(){
-    const details=detail(),retry=token();
+    const details=detail(),retry=token();backupAttempted=true;
     const a=await timed(auth+'/token/anonymous',{method:'GET'},15000);
     if(!a.ok)throw Error('AUTH');
     const j=await a.json(),jwt=j.token||j.access_token||j.data?.token;
@@ -84,23 +91,30 @@
     const d=await r.json();
     if(d.ok!==true){message(errors[d.code]||'仮受付できませんでした。上の電話・メールへご連絡ください。');return;}
     if(!/^EMR-[0-9]{8}-[A-F0-9]{32}$/.test(d.requestId||'')||d.status!=='provisional'||d.payment!=='not_charged')throw Error('RESPONSE');
-    finished=true;f.dataset.intakeMode='accepted';
-    // Keep the retry token for a page reload or a lost response. No personal details are stored in it.
+    acceptReceipt(d.requestId);
+  }
+  function acceptReceipt(id){
+    finished=true;f.dataset.intakeMode='accepted';writeStorage(receiptKey,id);
+    notice.hidden=false;
     for(const el of f.querySelectorAll('input,select,textarea,button'))el.disabled=true;
     if(button)button.textContent='仮受付済み';
-    message('ご依頼を仮受付しました。受付番号：'+d.requestId+'。お支払い・契約はまだ成立していません。内容確認後にご案内します。',true);
+    message('ご依頼を仮受付しました。受付番号：'+id+'。お支払い・契約はまだ成立していません。内容確認後にご案内します。',true);
+    const fresh=document.createElement('button');fresh.type='button';fresh.className='btn btn-ghost';fresh.textContent='別の依頼を開始する';fresh.addEventListener('click',()=>{removeStorage(key);removeStorage(receiptKey);location.reload()});notice.append(fresh);
   }
+  const savedReceipt=readStorage(receiptKey);
+  if(/^EMR-[0-9]{8}-[A-F0-9]{32}$/.test(savedReceipt))acceptReceipt(savedReceipt);
+  function rejectUncertain(){showMode('backup');message('以前の送信結果が未確認です。二重受付を防ぐため、上の電話・メールへご連絡ください。');}
   // Intercept before the original form handler. A confirmed healthy primary is handled exactly as before.
   // Once a primary submission has begun, do not switch automatically: its result may be unknown.
   f.addEventListener('submit',async ev=>{
     if(allowNext){allowNext=false;normalAttempted=true;return}
     if(finished||active){ev.preventDefault();ev.stopImmediatePropagation();return}
-    if(normalAttempted){return}
     ev.preventDefault();ev.stopImmediatePropagation();
     if(!f.reportValidity())return;
     active=true;busy(true);
     try{
       const chosen=await probe(true);
+      if(normalAttempted&&chosen!=='normal'){rejectUncertain();return}
       if(chosen==='normal'){
         active=false;busy(false);allowNext=true;
         try{f.requestSubmit(ev.submitter||button||undefined)}finally{allowNext=false}
