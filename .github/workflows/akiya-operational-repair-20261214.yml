@@ -204,7 +204,7 @@ jobs:
           e={'eventId':'EV-QA-OPS-'+os.environ['GITHUB_RUN_ID'],'anonymousId':'ANON-QA-OPS','sessionId':'SES-QA-OPS-'+os.environ['GITHUB_RUN_ID'],'eventType':'site_visit','page':'/','contentCategory':'funnel','contentId':'site','actionLabel':'page_view','value':'','source':'internal_qa','medium':'qa','campaign':'ops_r5','referrerHost':'','landingPage':'/','firstSource':'internal_qa','firstMedium':'qa','firstCampaign':'ops_r5','isQa':True}
           hdr={'Origin':origin,'Content-Type':'application/json'}
           code,raw=read('/api/emergency-funnel/event',json.dumps(e).encode(),hdr)
-          a=json.loads(raw);print('LIVE_FUNNEL_INSERT',code,a.get('ok'),a.get('duplicate'));assert code==200 and a.get('ok') is True
+          a=json.loads(raw);print('LIVE_FUNNEL_INSERT',code,a.get('ok'),a.get('duplicate'),a.get('stage'),a.get('code'));assert code==200 and a.get('ok') is True
           code,raw=read('/api/emergency-funnel/event',json.dumps(e).encode(),hdr)
           a=json.loads(raw);print('LIVE_FUNNEL_RETRY',code,a.get('duplicate'));assert code==200 and a.get('duplicate') is True
           bad=dict(e,eventId=e['eventId']+'-INVALID',customerEmail='qa@example.invalid')
@@ -254,3 +254,5 @@ jobs:
 # Retry with per-upstream network diagnostics and identical rollback gates.
 
 # Apply Worker-compatible manual redirect rejection and bound global fetch.
+
+# Recheck after refresh of existing Neon Data API schema cache.
