@@ -1,0 +1,118 @@
+name: Akiya read-only restore verification
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-seo-rollback-verification-20261229.yml']
+permissions:
+  contents: read
+concurrency:
+  group: akiya-cloudflare-stage1-v4
+  cancel-in-progress: false
+jobs:
+  restore-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      PROJECT: akiya-pocket-aomori
+      SOURCE_SHA: a8ba2a610ef2f99dbc91589e798ba88b01cdc67b
+      PREVIOUS_COMMIT: 08477b4407f761ad5f7496f167ab4a4494354b91
+      OPS_COMMIT: bb0527ce21cdfbacf1869c9062754685777b9438
+      BASE_OVERLAY_COMMIT: c607144c689c07ea22242029f1450c46e640083e
+      ZIP_SHA: 59e3a1df027ceb6726cce95a575881b904c98cbddaa567e3c15efb64813af56d
+      PROOF_FILE: googlebf4ec5fef4592f5c.html
+      PROOF_SHA: feee9d82e0ef786b95f8990c6cd730fdcf3bbaa266080702e53c012630ebc351
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bb0527ce21cdfbacf1869c9062754685777b9438
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact live release and rollback target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project.json"
+          jq -e --arg p "$PROJECT" --arg sha "$PREVIOUS_COMMIT" '.success==true and .result.name==$p and .result.production_branch=="main" and .result.source==null and (.result.canonical_deployment.id|type=="string" and length>0) and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -e '.result.deployment_configs.production.env_vars.AKIYA_STRIPE_LIVE_SECRET_KEY.type=="secret_text" and .result.deployment_configs.production.env_vars.AKIYA_EMERGENCY_PAYMENT_SERVICE.type=="secret_text"' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -r '.result.canonical_deployment.id' "$RUNNER_TEMP/project.json" > "$RUNNER_TEMP/previous-id"
+          grep -Eq '^90580666-[0-9a-f-]{27}$' "$RUNNER_TEMP/previous-id"
+          prev="$(cat "$RUNNER_TEMP/previous-id")"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target/deployments/$prev" -o "$RUNNER_TEMP/rollback-target.json"
+          jq -e --arg id "$prev" --arg sha "$PREVIOUS_COMMIT" --arg url "https://90580666.akiya-pocket-aomori.pages.dev" '.success==true and .result.id==$id and .result.environment=="production" and .result.latest_stage.status=="success" and .result.deployment_trigger.metadata.commit_hash==$sha and .result.url==$url' "$RUNNER_TEMP/rollback-target.json" >/dev/null
+          rm -f "$RUNNER_TEMP/project.json" "$RUNNER_TEMP/rollback-target.json"
+          echo AUTHENTICATED_EXISTING_DEPLOYMENT_AND_ROLLBACK_TARGET_VERIFIED
+          curl -fsSL --max-time 30 "$ORIGIN/DEPLOYMENT.json?gsc=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/previous-marker.json"
+          jq -e --arg c "$BASE_OVERLAY_COMMIT" --arg s "$SOURCE_SHA" --arg sha "$OPS_COMMIT" '.overlayCommit==$c and .sourceSha==$s and .customerPageCount==44 and .operationalRepair.commit==$sha and .operationalRepair.revision=="2026-12-14-ops-r5"' "$RUNNER_TEMP/previous-marker.json" >/dev/null
+      - name: Read-only capture and compare actual restored 161-file baseline
+        run: |
+          set -euo pipefail
+          test "$(git log -1 --format=%H -- akiya-pocket scripts/build-akiya-cloudflare-pages.mjs)" = "$SOURCE_SHA"
+          export AKIYA_CANONICAL_ORIGIN="$ORIGIN" AKIYA_DEPLOYMENT_URL="$ORIGIN" AKIYA_SOURCE_SHA="$SOURCE_SHA"
+          node scripts/build-akiya-cloudflare-pages.mjs
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,shutil,time,urllib.request,urllib.parse,urllib.error,zipfile,subprocess,re,datetime,xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path('dist');src=Path('scripts/akiya-v2-stage1');origin=os.environ['ORIGIN'];marker=Path(os.environ['RUNNER_TEMP'])/'previous-marker.json';base=json.loads(marker.read_text())
+          names={p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
+          names.update(['flow.html','mutsu-city.html','assets/site-acceptance-r1.js','assets/site-acquisition-r3.js','assets/pages/guest-request-acceptance-r1.js','assets/pages/guest-payment-success-acceptance-r1.js','assets/v2-stage1/compat-acceptance-r1.css','assets/v2-stage1/mutsu-lp-r2.css','assets/v2-stage1/operator-r1.css'])
+          names.update('assets/v2-stage1/'+n for n in ('site.css','details.css','site.js','compat.css'))
+          names.update('assets/v2-stage1/media/'+p.relative_to(src/'media').as_posix() for p in (src/'media').rglob('*') if p.is_file());assert len(names)==142
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          with zipfile.ZipFile('akiya-pocket-site (2).zip') as z:
+              assert digest(Path('akiya-pocket-site (2).zip').read_bytes())==os.environ['ZIP_SHA'] and z.testzip() is None
+              entries=[i.filename for i in z.infolist() if not i.is_dir()];assert len(entries)==34 and len(set(entries))==34;names.update(entries)
+          names.update(['assets/pages/emergency-intake-v1.js','emergency-checkout.html','assets/pages/emergency-checkout-v1.js','assets/pages/emergency-checkout-v1.css'])
+          assert len(names)==158 and sum(x.endswith('.html') and '/' not in x for x in names)==46
+          names.add(os.environ['PROOF_FILE']);assert len(names)==159
+          prior={**base['analyticsRepair']['changedPaths'],**base['emergencyIntake']['changedPaths'],**base['emergencyPayment']['changedPaths'],**base['operationalRepair']['changedPaths']}
+          public=sorted(names-{'_headers','_redirects','DEPLOYMENT.json'})
+          def fetch(n):
+              for i in range(2):
+                  try:
+                      url=origin+'/'+urllib.parse.quote(n,safe='/')+'?gsc-capture='+os.environ['GITHUB_RUN_ID']+'-'+str(i)
+                      with urllib.request.urlopen(urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'AkiyaMetadataRelease/1.0'}),timeout=30) as r:
+                          assert r.status==200 and urllib.parse.urlparse(r.geturl()).netloc==urllib.parse.urlparse(origin).netloc;b=r.read()
+                      if n in prior:assert digest(b)==prior[n]['sha256'],('PRIOR_DRIFT',n)
+                      if n==os.environ['PROOF_FILE']:assert digest(b)==os.environ['PROOF_SHA']
+                      if n.endswith('.html') and n!=os.environ['PROOF_FILE']:assert b'<html' in b.lower(),n
+                      if n.endswith('.js'):assert b'<html' not in b[:500].lower(),n
+                      p=root/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b);return n,True
+                  except urllib.error.HTTPError as e:
+                      if e.code in (401,403,429):return n,False
+                      print('FETCH_RETRY',n,type(e).__name__);time.sleep(1)
+                  except Exception as e:print('FETCH_RETRY',n,type(e).__name__);time.sleep(1)
+              return n,False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool: res=list(pool.map(fetch,public))
+          assert all(ok for n,ok in res),[n for n,ok in res if not ok]
+          shutil.copyfile(marker,root/'DEPLOYMENT.json')
+          assert {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}==names
+          worker=subprocess.check_output(['git','show',os.environ['OPS_COMMIT']+':scripts/akiya-operational-repair-20261214/worker.mjs'])
+          assert digest(worker)==base['operationalRepair']['changedPaths']['_worker.js']['sha256']
+          (root/'_worker.js').write_bytes(worker)
+          routes=(json.dumps({'version':1,'include':['/api/emergency-payment/*','/api/emergency-funnel/*'],'exclude':[]})+'\n').encode()
+          assert digest(routes)==base['operationalRepair']['changedPaths']['_routes.json']['sha256'];(root/'_routes.json').write_bytes(routes)
+          import pathlib
+          before={p.relative_to(root).as_posix():digest(p.read_bytes()) for p in root.rglob('*') if p.is_file()}
+          assert len(before)==161 and before['index.html']=='7f9d364d35c30d9db51b096092425628f86b3f6ca371bc1bb3d6f4cab7e1f3d6' and before[os.environ['PROOF_FILE']]==os.environ['PROOF_SHA']
+          assert len(set(before)-{'_headers','_redirects','_worker.js','_routes.json'})==157
+          observed=digest(json.dumps(before,sort_keys=True,separators=(',',':')).encode())
+          print('RESTORED_MANIFEST_SHA',observed)
+          assert observed=='a3c46c6fc9c977982d91cbc3a26adc36ac63cb470f01faf908ff9e11b8281c0e'
+          print('ACTUAL_ROLLBACK_ALL_161_MATCH_PUBLIC_157')
+          # Only the existing read-only payment health endpoint, no order request.
+          with urllib.request.urlopen(urllib.request.Request(origin+'/api/emergency-payment/health',headers={'Origin':origin,'Accept':'application/json','Cache-Control':'no-cache'}),timeout=30) as r:
+              h=json.loads(r.read());assert r.status==200 and h.get('build')=='emergency-payment-v1' and h.get('ready') is True and h.get('amountJpy')==3480
+          print('RESTORED_PAYMENT_HEALTH_3480_VERIFIED')
+          # Diagnose two candidate files at their exact immutable deployment URL; never bypass access refusal.
+          candidate='https://a8dba14a.akiya-pocket-aomori.pages.dev'
+          for name,expected in [('sitemap.xml','f8e7a379fd52038229fd3a7f9d45d02bab1fb0523770b0300b9d7885d42dfd5b'),('aomori-city','767aeb3ee6ef1952d21b6e4f439f2917ec47d35778875cf0f3672bf716a38a11')]:
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(candidate+'/'+name,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      if urllib.parse.urlparse(r.geturl()).netloc!=urllib.parse.urlparse(candidate).netloc:print('CANDIDATE_DIAGNOSTIC_REDIRECT',name);continue
+                      sha=digest(r.read());print('CANDIDATE_DIAGNOSTIC',name,r.status,sha,sha==expected)
+              except Exception as e:print('CANDIDATE_DIAGNOSTIC_UNAVAILABLE',name,type(e).__name__)
+          PY
