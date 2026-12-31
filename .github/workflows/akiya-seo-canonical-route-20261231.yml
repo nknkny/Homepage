@@ -1,0 +1,395 @@
+name: Akiya search metadata only (canonical route revalidation 2026-12-31)
+on:
+  push:
+    branches: ['qa/akiya-emergency-free-20261214']
+    paths: ['.github/workflows/akiya-seo-canonical-route-20261231.yml']
+permissions:
+  contents: read
+concurrency:
+  group: akiya-cloudflare-stage1-v4
+  cancel-in-progress: false
+jobs:
+  metadata-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ORIGIN: https://akiya-pocket-aomori.pages.dev
+      PROJECT: akiya-pocket-aomori
+      SOURCE_SHA: a8ba2a610ef2f99dbc91589e798ba88b01cdc67b
+      PREVIOUS_COMMIT: 08477b4407f761ad5f7496f167ab4a4494354b91
+      OPS_COMMIT: bb0527ce21cdfbacf1869c9062754685777b9438
+      BASE_OVERLAY_COMMIT: c607144c689c07ea22242029f1450c46e640083e
+      ZIP_SHA: 59e3a1df027ceb6726cce95a575881b904c98cbddaa567e3c15efb64813af56d
+      PROOF_FILE: googlebf4ec5fef4592f5c.html
+      PROOF_SHA: feee9d82e0ef786b95f8990c6cd730fdcf3bbaa266080702e53c012630ebc351
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bb0527ce21cdfbacf1869c9062754685777b9438
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact live release and rollback target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project.json"
+          jq -e --arg p "$PROJECT" --arg sha "$PREVIOUS_COMMIT" '.success==true and .result.name==$p and .result.production_branch=="main" and .result.source==null and (.result.canonical_deployment.id|type=="string" and length>0) and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -e '.result.deployment_configs.production.env_vars.AKIYA_STRIPE_LIVE_SECRET_KEY.type=="secret_text" and .result.deployment_configs.production.env_vars.AKIYA_EMERGENCY_PAYMENT_SERVICE.type=="secret_text"' "$RUNNER_TEMP/project.json" >/dev/null
+          jq -r '.result.canonical_deployment.id' "$RUNNER_TEMP/project.json" > "$RUNNER_TEMP/previous-id"
+          grep -Eq '^90580666-[0-9a-f-]{27}$' "$RUNNER_TEMP/previous-id"
+          prev="$(cat "$RUNNER_TEMP/previous-id")"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target/deployments/$prev" -o "$RUNNER_TEMP/rollback-target.json"
+          jq -e --arg id "$prev" --arg sha "$PREVIOUS_COMMIT" --arg url "https://90580666.akiya-pocket-aomori.pages.dev" '.success==true and .result.id==$id and .result.environment=="production" and .result.latest_stage.status=="success" and .result.deployment_trigger.metadata.commit_hash==$sha and .result.url==$url' "$RUNNER_TEMP/rollback-target.json" >/dev/null
+          rm -f "$RUNNER_TEMP/project.json" "$RUNNER_TEMP/rollback-target.json"
+          echo AUTHENTICATED_EXISTING_DEPLOYMENT_AND_ROLLBACK_TARGET_VERIFIED
+          curl -fsS --max-time 30 "$ORIGIN/DEPLOYMENT.json" -o "$RUNNER_TEMP/previous-marker.json"
+          jq -e --arg c "$BASE_OVERLAY_COMMIT" --arg s "$SOURCE_SHA" --arg sha "$OPS_COMMIT" '.overlayCommit==$c and .sourceSha==$s and .customerPageCount==44 and .operationalRepair.commit==$sha and .operationalRepair.revision=="2026-12-14-ops-r5"' "$RUNNER_TEMP/previous-marker.json" >/dev/null
+      - name: Verify prior candidate two exact hashes and baseline payment health before any deployment
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import concurrent.futures,hashlib,json,os,re,urllib.request,urllib.parse,urllib.error,time
+          origin=os.environ['ORIGIN']
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          files={'sitemap.xml':'f8e7a379fd52038229fd3a7f9d45d02bab1fb0523770b0300b9d7885d42dfd5b','aomori-city.html':'767aeb3ee6ef1952d21b6e4f439f2917ec47d35778875cf0f3672bf716a38a11'}
+          class ExactRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,req,fp,code,msg,hdrs,newurl):
+            src=urllib.parse.urlsplit(req.full_url);dest=urllib.parse.urlsplit(newurl)
+            allowed_paths={src.path[:-5]} if src.path.endswith('.html') else set()
+            if src.path.endswith('/index.html'):allowed_paths.add(src.path[:-10])
+            if code not in (301,302,307,308) or src.scheme!='https' or dest.scheme!='https' or src.netloc!=dest.netloc or dest.path not in allowed_paths or dest.query!=src.query or dest.fragment:raise RuntimeError('UNEXPECTED_REDIRECT:'+src.path+':'+str(code))
+            return super().redirect_request(req,fp,code,msg,hdrs,newurl)
+          def read(base,rel,deadline):
+           url=base+'/'+urllib.parse.quote(rel,safe='/')
+           if time.monotonic()>=deadline:raise RuntimeError('DEADLINE')
+           timeout=max(1,min(15,deadline-time.monotonic()))
+           with urllib.request.build_opener(ExactRedirect).open(urllib.request.Request(url,headers={'User-Agent':'AkiyaMetadataRelease/2.0','Cache-Control':'no-cache','Accept':'*/*'}),timeout=timeout) as r:
+            b=r.read(16*1024*1024+1)
+            if r.status!=200 or len(b)>16*1024*1024 or urllib.parse.urlsplit(r.geturl()).netloc!=urllib.parse.urlsplit(base).netloc:raise RuntimeError('HTTP_OR_SIZE')
+            return digest(b)
+          def check(base,rel,expected,old_expected=None,deadline=None):
+           deadline=deadline or time.monotonic()+15
+           while True:
+            got=read(base,rel,deadline)
+            if got==expected:return rel
+            if old_expected is None or got!=old_expected:raise RuntimeError('UNKNOWN_HASH:'+rel)
+            if time.monotonic()+2>=deadline:raise RuntimeError('STALE_HASH:'+rel)
+            time.sleep(2)
+          def health(base):
+           url=base+'/api/emergency-payment/health'
+           with urllib.request.build_opener(ExactRedirect).open(urllib.request.Request(url,headers={'Origin':origin,'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'AkiyaMetadataRelease/2.0'}),timeout=15) as r:
+            raw=r.read(65537)
+            assert r.status==200 and len(raw)<=65536 and r.geturl()==url
+            h=json.loads(raw);assert h.get('build')=='emergency-payment-v1' and h.get('ready') is True and h.get('amountJpy')==3480
+          preview='https://a8dba14a.akiya-pocket-aomori.pages.dev'
+          for k in ('sitemap.xml','aomori-city.html'):check(preview,k,files[k])
+          health(origin)
+          print('EXACT_PREVIOUS_CANDIDATE_TWO_HASHES_AND_LIVE_HEALTH_VERIFIED')
+          PY
+      - name: Capture exact 161 files and independently reconstruct approved metadata only
+        run: |
+          set -euo pipefail
+          test "$(git log -1 --format=%H -- akiya-pocket scripts/build-akiya-cloudflare-pages.mjs)" = "$SOURCE_SHA"
+          export AKIYA_CANONICAL_ORIGIN="$ORIGIN" AKIYA_DEPLOYMENT_URL="$ORIGIN" AKIYA_SOURCE_SHA="$SOURCE_SHA"
+          node scripts/build-akiya-cloudflare-pages.mjs
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,shutil,time,urllib.request,urllib.parse,urllib.error,zipfile,subprocess,re,datetime,xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path('dist');src=Path('scripts/akiya-v2-stage1');origin=os.environ['ORIGIN'];marker=Path(os.environ['RUNNER_TEMP'])/'previous-marker.json';base=json.loads(marker.read_text())
+          names={p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
+          names.update(['flow.html','mutsu-city.html','assets/site-acceptance-r1.js','assets/site-acquisition-r3.js','assets/pages/guest-request-acceptance-r1.js','assets/pages/guest-payment-success-acceptance-r1.js','assets/v2-stage1/compat-acceptance-r1.css','assets/v2-stage1/mutsu-lp-r2.css','assets/v2-stage1/operator-r1.css'])
+          names.update('assets/v2-stage1/'+n for n in ('site.css','details.css','site.js','compat.css'))
+          names.update('assets/v2-stage1/media/'+p.relative_to(src/'media').as_posix() for p in (src/'media').rglob('*') if p.is_file());assert len(names)==142
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          with zipfile.ZipFile('akiya-pocket-site (2).zip') as z:
+              assert digest(Path('akiya-pocket-site (2).zip').read_bytes())==os.environ['ZIP_SHA'] and z.testzip() is None
+              entries=[i.filename for i in z.infolist() if not i.is_dir()];assert len(entries)==34 and len(set(entries))==34;names.update(entries)
+          names.update(['assets/pages/emergency-intake-v1.js','emergency-checkout.html','assets/pages/emergency-checkout-v1.js','assets/pages/emergency-checkout-v1.css'])
+          assert len(names)==158 and sum(x.endswith('.html') and '/' not in x for x in names)==46
+          names.add(os.environ['PROOF_FILE']);assert len(names)==159
+          prior={**base['analyticsRepair']['changedPaths'],**base['emergencyIntake']['changedPaths'],**base['emergencyPayment']['changedPaths'],**base['operationalRepair']['changedPaths']}
+          public=sorted(names-{'_headers','_redirects','DEPLOYMENT.json'})
+          class CaptureRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,hdrs,newurl):
+                  src=urllib.parse.urlsplit(req.full_url);dest=urllib.parse.urlsplit(newurl)
+                  allowed_paths={src.path[:-5]} if src.path.endswith('.html') else set()
+                  if src.path.endswith('/index.html'):allowed_paths.add(src.path[:-10])
+                  if code not in (301,302,307,308) or src.scheme!='https' or dest.scheme!='https' or src.netloc!=dest.netloc or dest.path not in allowed_paths or dest.query!=src.query or dest.fragment:raise RuntimeError('UNEXPECTED_REDIRECT:'+src.path+':'+str(code))
+                  return super().redirect_request(req,fp,code,msg,hdrs,newurl)
+          def fetch(n):
+              url=origin+'/'+urllib.parse.quote(n,safe='/')
+              with urllib.request.build_opener(CaptureRedirect).open(urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'AkiyaMetadataRelease/2.0'}),timeout=15) as r:
+                  assert r.status==200 and urllib.parse.urlparse(r.geturl()).netloc==urllib.parse.urlparse(origin).netloc;b=r.read(16*1024*1024+1);assert len(b)<=16*1024*1024
+              if n in prior:assert digest(b)==prior[n]['sha256'],('PRIOR_DRIFT',n)
+              if n==os.environ['PROOF_FILE']:assert digest(b)==os.environ['PROOF_SHA']
+              if n.endswith('.html') and n!=os.environ['PROOF_FILE']:assert b'<html' in b.lower(),n
+              if n.endswith('.js'):assert b'<html' not in b[:500].lower(),n
+              p=root/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b);return n,True
+          for k in range(0,len(public),4):
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  fs=[pool.submit(fetch,n) for n in public[k:k+4]]
+                  for f in concurrent.futures.as_completed(fs):assert f.result()[1]
+          shutil.copyfile(marker,root/'DEPLOYMENT.json')
+          assert {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}==names
+          worker=subprocess.check_output(['git','show',os.environ['OPS_COMMIT']+':scripts/akiya-operational-repair-20261214/worker.mjs'])
+          assert digest(worker)==base['operationalRepair']['changedPaths']['_worker.js']['sha256']
+          (root/'_worker.js').write_bytes(worker)
+          routes=(json.dumps({'version':1,'include':['/api/emergency-payment/*','/api/emergency-funnel/*'],'exclude':[]})+'\n').encode()
+          assert digest(routes)==base['operationalRepair']['changedPaths']['_routes.json']['sha256'];(root/'_routes.json').write_bytes(routes)
+          import pathlib
+          def need(x,msg):
+           if not x: raise ValueError(msg)
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def unique_json(b):
+           def hook(xs):
+            d={}
+            for k,v in xs:
+             need(k not in d,'duplicate JSON key');d[k]=v
+            return d
+           return json.loads(b,object_pairs_hook=hook)
+          def safe_relative(s):
+           p=pathlib.PurePosixPath(s)
+           return bool(s) and not p.is_absolute() and p.as_posix()==s and not any(x in ('.','..','') for x in p.parts) and '\\' not in s and ':' not in s
+          def rebuild_html(a,old,new):
+           text=a.decode('utf-8'); h=re.search(r'</head\s*>',text,re.I); need(h,'missing head')
+           head,body=text[:h.start()],text[h.start():]
+           counts=[0,0,0]
+           def tag(m):
+            s=m.group(); k=s.lower()
+            if re.search(r'\brel\s*=\s*["\']canonical["\']',s,re.I) and k.startswith('<link'):
+             pat=r'(\bhref\s*=\s*)(["\'])'+re.escape(old)+r'\2'
+             t,n=re.subn(pat,lambda mm:mm.group(1)+mm.group(2)+new+mm.group(2),s,flags=re.I); counts[0]+=n;return t
+            if re.search(r'\bproperty\s*=\s*["\']og:url["\']',s,re.I) and k.startswith('<meta'):
+             pat=r'(\bcontent\s*=\s*)(["\'])'+re.escape(old)+r'\2'
+             t,n=re.subn(pat,lambda mm:mm.group(1)+mm.group(2)+new+mm.group(2),s,flags=re.I);counts[1]+=n;return t
+            return s
+           def ld(m):
+            prefix,data,suffix=m.group(1),m.group(2),m.group(3)
+            unique_json(data)
+            pat=r'"'+re.escape(old)+r'(#[A-Za-z0-9_.:-]+)?"'
+            changed,n=re.subn(pat,lambda mm:'"'+new+(mm.group(1) or '')+'"',data)
+            unique_json(changed);counts[2]+=n
+            return prefix+changed+suffix
+           head=re.sub(r'<(?:link|meta)\b[^>]*>',tag,head,flags=re.I)
+           head=re.sub(r'(<script\b[^>]*\btype\s*=\s*["\']application/ld\+json["\'][^>]*>)(.*?)(</script\s*>)',ld,head,flags=re.I|re.S)
+           return (head+body).encode(),counts
+          
+          manifest=json.loads("{\"patches\":[{\"path\":\"/about.html\",\"old_sha\":\"2426a8b082a683eb0fa13069a758c5e61511e00b6dad7a58055326e86f36ae05\",\"new_sha\":\"05d2cd5b2e86d5fed7946460a884e558285061c15a97d423a76ade13c4c2b011\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":0,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/about.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/about\"},{\"path\":\"/aomori-city.html\",\"old_sha\":\"64db8c409dfb7541a8f0f762cf9a46ee8c47a042f903c38ff474bc8177a6c81c\",\"new_sha\":\"767aeb3ee6ef1952d21b6e4f439f2917ec47d35778875cf0f3672bf716a38a11\",\"canonical_changes\":1,\"og_changes\":0,\"json_ld_url_changes\":1,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-city.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-city\"},{\"path\":\"/aomori-vacant-house-checklist.html\",\"old_sha\":\"488f97c08390a0352ef10a261a9d88f4768def95ff423efec957ad644ba6501f\",\"new_sha\":\"ba8e414835294cc6f40b1ec1ac57319634e14dbb3f86e623a5cd4726d1cc5239\",\"canonical_changes\":1,\"og_changes\":0,\"json_ld_url_changes\":1,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-vacant-house-checklist.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-vacant-house-checklist\"},{\"path\":\"/aomori-vacant-house-one-time-check.html\",\"old_sha\":\"2594c7d3ee86a542b8ec3beeeba363837370eaaa87677abe5b56e12be04572e5\",\"new_sha\":\"d0902a8875ddc2ae21f1c5409b56df4a556c53e8068c4c1a23e6d9f7171b6561\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":2,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-vacant-house-one-time-check.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-vacant-house-one-time-check\"},{\"path\":\"/aomori-vacant-house-photo-report.html\",\"old_sha\":\"fdda2cf64d34334d281a8d32b6d60a8f6bb2af0709a61243ab635a10c7caea8f\",\"new_sha\":\"8692ef98f336a15f43be408603de3f003555c9ef5f082d70ae8830a6c8355162\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":2,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-vacant-house-photo-report.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/aomori-vacant-house-photo-report\"},{\"path\":\"/faq.html\",\"old_sha\":\"dc2533a425b6eec44c1563703a0def161a6dab7188d91af7a7cc8ecfcb3ca1c9\",\"new_sha\":\"28092efce2ad4bde80f50832c6d134350374f4a4e103c8baa0983b6fff1f0629\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":1,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/faq.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/faq\"},{\"path\":\"/inherited-home-aomori.html\",\"old_sha\":\"6d86a73689cc303939657a6cf0a5ddd47a8655dc31b296ce92406479c5ea9fa0\",\"new_sha\":\"e7a3ace35509781921f07ab06c33d303d20ca6a476b8c2eae9ae6b73c407574b\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":4,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/inherited-home-aomori.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/inherited-home-aomori\"},{\"path\":\"/mutsu-city.html\",\"old_sha\":\"4694e4fd4001bb1dbdb71ff1e57237434e4e0311ecf556b030482c09fb53b5b1\",\"new_sha\":\"bd1e0decf10b5ec3768a033e3167bdcd66cc74db7e99e1c335342f30de94f1d8\",\"canonical_changes\":1,\"og_changes\":0,\"json_ld_url_changes\":1,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/mutsu-city.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/mutsu-city\"},{\"path\":\"/parent-facility-home-aomori.html\",\"old_sha\":\"6b0806b415c7f6ba8b7b55eaf2233146cf2ae0e927062f37ee9ac4ec1f32e1b0\",\"new_sha\":\"7e79aa67de3b0cf9bdf84b0219311b5c5fb9caecff6acef29709bfd754d48c6e\",\"canonical_changes\":1,\"og_changes\":0,\"json_ld_url_changes\":0,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/parent-facility-home-aomori.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/parent-facility-home-aomori\"},{\"path\":\"/remote-home-aomori.html\",\"old_sha\":\"9e891e42a59fad4293f95931bb6d17c46e7ec77283e9185751e9c39adb2edc16\",\"new_sha\":\"eb978fa21d3d154c6e1ef355ae2d80b01746db819ebd06fc58b61ab23019d786\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":2,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/remote-home-aomori.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/remote-home-aomori\"},{\"path\":\"/report-sample.html\",\"old_sha\":\"41154ab9dae3782de08aaac1081fdbeb8627aad37bf7ec5c90cf87e4eb80ee85\",\"new_sha\":\"5f54541a9c499388b49fac21d06c4229ec4af1e610715e16773e6af5c7933755\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":3,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/report-sample.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/report-sample\"},{\"path\":\"/service.html\",\"old_sha\":\"f6a8392143dc9bdbd731f57d770db73160513c4dbb0bce41b6dae1351e598f2f\",\"new_sha\":\"abd13c239df950ac829abaee82d40056ed78ac8bd3f29c8d9e9a360159d4720f\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":1,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/service.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/service\"},{\"path\":\"/snow-vacant-home-aomori.html\",\"old_sha\":\"996e91ea94f9a6516d4c75872372b6677eca249ae74a48700fff7551bf113605\",\"new_sha\":\"cd20f9ee5fb57e8a8bb3b40a3b43e9a8107aac1746048c592cb253f9cfebca64\",\"canonical_changes\":1,\"og_changes\":0,\"json_ld_url_changes\":0,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/snow-vacant-home-aomori.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/snow-vacant-home-aomori\"},{\"path\":\"/vacant-home-after-storm-aomori.html\",\"old_sha\":\"ecd31c24576ed4b22e13f97855484b8feeff6824dea3bd96b50e88f570c01681\",\"new_sha\":\"cded0f832066089ca509950e9d6e53f54a721935a8098b8431186a04842f23c3\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":1,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/vacant-home-after-storm-aomori.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/vacant-home-after-storm-aomori\"},{\"path\":\"/vacant-home-notice-aomori.html\",\"old_sha\":\"7c0092005aa8732b6caa1ca6ead2952b02f1c202c2f6dfdb368806e7bcae9dd2\",\"new_sha\":\"b8d22146442fb491bc0d9f60b079292f41921bd9ef895d17deeecf3e69c25c2f\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":0,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/vacant-home-notice-aomori.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/vacant-home-notice-aomori\"},{\"path\":\"/vacant-home-weeds-aomori.html\",\"old_sha\":\"db3558cf52b3fbab902bdde339859907a4815f4e27043840dc17ada00bbc67b9\",\"new_sha\":\"e837b4967ec399a46b14b47d3c1058f370aeea9251ee49e289c8d46f28eb944c\",\"canonical_changes\":1,\"og_changes\":1,\"json_ld_url_changes\":3,\"old_url\":\"https://akiya-pocket-aomori.pages.dev/vacant-home-weeds-aomori.html\",\"new_url\":\"https://akiya-pocket-aomori.pages.dev/vacant-home-weeds-aomori\"}],\"sitemap\":{\"changed_locs\":16,\"loc_count\":24,\"new_sha\":\"f8e7a379fd52038229fd3a7f9d45d02bab1fb0523770b0300b9d7885d42dfd5b\",\"old_sha\":\"8c0514d5bbd2659d0f65e56d7e253d42e0082a4fa2667f9b7f1b0d8833b1ac4b\"}}")
+          expected=set(p['path'][1:] for p in manifest['patches'])|{'sitemap.xml'}
+          protected=set('index.html ai-training-policy.html commercial.html contact.html payment.html privacy.html service-terms.html terms.html request.html emergency-checkout.html _worker.js _routes.json _headers _redirects DEPLOYMENT.json'.split())|{os.environ['PROOF_FILE']}
+          assert len(expected)==17 and not expected&protected
+          def hashes(d):
+              assert all(not p.is_symlink() for p in d.rglob('*'))
+              result={p.relative_to(d).as_posix():digest(p.read_bytes()) for p in d.rglob('*') if p.is_file()}
+              assert len(result)==161 and protected<=set(result) and all(safe_relative(n) for n in result)
+              assert len(set(result)-{'_headers','_redirects','_worker.js','_routes.json'})==157
+              return result
+          before=hashes(root)
+          assert digest(json.dumps(before,sort_keys=True,separators=(',',':')).encode())=='a3c46c6fc9c977982d91cbc3a26adc36ac63cb470f01faf908ff9e11b8281c0e'
+          assert before['index.html']=='7f9d364d35c30d9db51b096092425628f86b3f6ca371bc1bb3d6f4cab7e1f3d6'
+          assert before[os.environ['PROOF_FILE']]==os.environ['PROOF_SHA']
+          backup=Path(os.environ['RUNNER_TEMP'])/'akiya-original-161'
+          assert not backup.exists();shutil.copytree(root,backup)
+          assert hashes(backup)==before
+          aliases={}
+          for p in manifest['patches']:
+              name=p['path'][1:];f=root/name;raw=f.read_bytes();old=origin+'/'+name;new=old[:-5]
+              assert p['old_url']==old and p['new_url']==new and digest(raw)==p['old_sha']
+              patched,counts=rebuild_html(raw,old,new)
+              assert counts==[p['canonical_changes'],p['og_changes'],p['json_ld_url_changes']] and counts[0]==1 and digest(patched)==p['new_sha']
+              f.write_bytes(patched);aliases[old]=new
+          f=root/'sitemap.xml';data=f.read_bytes();s=manifest['sitemap'];assert digest(data)==s['old_sha']
+          xml=data.decode();count=0
+          for old,new in aliases.items():
+              xml,n=re.subn(r'(<loc>)'+re.escape(old)+r'(</loc>)',lambda x:x.group(1)+new+x.group(2),xml);assert n==1;count+=n
+          assert count==16 and len(ET.fromstring(data).findall('.//{*}loc'))==24 and len(ET.fromstring(xml).findall('.//{*}loc'))==24 and digest(xml.encode())==s['new_sha']
+          f.write_bytes(xml.encode());after=hashes(root)
+          assert before.keys()==after.keys() and {n for n in before if before[n]!=after[n]}==expected and all(before[n]==after[n] for n in protected) and hashes(backup)==before
+          assert digest(json.dumps(after,sort_keys=True,separators=(',',':')).encode())=='b399fbea229c8807d10964dbaf7e0bf82decbbff343383190e4bfc9e35c61949'
+          receipt={'schema':'akiya-full-capture-receipt-v1','origin':origin,'source_commit':os.environ['OPS_COMMIT'],'canonical_deployment_id':(Path(os.environ['RUNNER_TEMP'])/'previous-id').read_text().strip(),'captured_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'public_count':157,'files':before}
+          assert re.fullmatch(r'90580666-[0-9a-f-]{27}',receipt['canonical_deployment_id'])
+          (Path(os.environ['RUNNER_TEMP'])/'capture-receipt.json').write_text(json.dumps(receipt,sort_keys=True))
+          print('EXACT_AUTHENTICATED_FULL_CAPTURE_161_PUBLIC_157')
+          print('BASELINE_MANIFEST_SHA',digest(json.dumps(before,sort_keys=True,separators=(',',':')).encode()))
+          print('CANDIDATE_MANIFEST_SHA',digest(json.dumps(after,sort_keys=True,separators=(',',':')).encode()))
+          print('EXACT_METADATA_ONLY_16_HTML_1_SITEMAP_144_UNCHANGED')
+          PY
+      - name: Recheck canonical deployment and publish approved 17-file metadata change
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/project-gate.json"
+          jq -e --arg sha "$PREVIOUS_COMMIT" --arg id "$(cat "$RUNNER_TEMP/previous-id")" '.success and .result.production_branch=="main" and .result.canonical_deployment.id==$id and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/project-gate.json" >/dev/null
+          rm -f "$RUNNER_TEMP/project-gate.json"
+          test -s "$RUNNER_TEMP/capture-receipt.json"
+          npx --yes wrangler@4.119.0 pages deploy dist --project-name "$PROJECT" --branch main --commit-hash "$GITHUB_SHA" --commit-message 'Normalize 16 search canonical URLs and sitemap only'
+      - name: Verify all 157 exact public bytes and payment health; no orders or writes
+        id: parity
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/current-gate.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg prev "$(cat "$RUNNER_TEMP/previous-id")" '.success and .result.canonical_deployment.id!=$prev and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/current-gate.json" >/dev/null
+          rm -f "$RUNNER_TEMP/current-gate.json"
+          export AKIYA_PARITY_MODE=after
+          python3 - <<'PY'
+          from pathlib import Path
+          import concurrent.futures,hashlib,json,os,re,urllib.request,urllib.parse,urllib.error,time
+          root=Path('dist');origin=os.environ['ORIGIN'];proof=os.environ['PROOF_FILE'];temp=Path(os.environ['RUNNER_TEMP'])
+          backup=temp/'akiya-original-161'
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          files={p.relative_to(root).as_posix():digest(p.read_bytes()) for p in root.rglob('*') if p.is_file() and p.relative_to(root).as_posix() not in ('_headers','_redirects','_worker.js','_routes.json')}
+          old={p.relative_to(backup).as_posix():digest(p.read_bytes()) for p in backup.rglob('*') if p.is_file() and p.relative_to(backup).as_posix() in files}
+          assert len(files)==157 and files.keys()==old.keys()
+          changed=sorted(k for k in files if files[k]!=old[k]);assert len(changed)==17 and 'sitemap.xml' in changed and 'aomori-city.html' in changed
+          class ExactRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,req,fp,code,msg,hdrs,newurl):
+            src=urllib.parse.urlsplit(req.full_url);dest=urllib.parse.urlsplit(newurl)
+            allowed_paths={src.path[:-5]} if src.path.endswith('.html') else set()
+            if src.path.endswith('/index.html'):allowed_paths.add(src.path[:-10])
+            if code not in (301,302,307,308) or src.scheme!='https' or dest.scheme!='https' or src.netloc!=dest.netloc or dest.path not in allowed_paths or dest.query!=src.query or dest.fragment:raise RuntimeError('UNEXPECTED_REDIRECT:'+src.path+':'+str(code))
+            return super().redirect_request(req,fp,code,msg,hdrs,newurl)
+          def read(base,rel,deadline):
+           url=base+'/'+urllib.parse.quote(rel,safe='/')
+           if time.monotonic()>=deadline:raise RuntimeError('DEADLINE')
+           timeout=max(1,min(15,deadline-time.monotonic()))
+           with urllib.request.build_opener(ExactRedirect).open(urllib.request.Request(url,headers={'User-Agent':'AkiyaMetadataRelease/2.0','Cache-Control':'no-cache','Accept':'*/*'}),timeout=timeout) as r:
+            b=r.read(16*1024*1024+1)
+            if r.status!=200 or len(b)>16*1024*1024 or urllib.parse.urlsplit(r.geturl()).netloc!=urllib.parse.urlsplit(base).netloc:raise RuntimeError('HTTP_OR_SIZE')
+            return digest(b)
+          def check(base,rel,expected,old_expected=None,deadline=None):
+           deadline=deadline or time.monotonic()+15
+           while True:
+            got=read(base,rel,deadline)
+            if got==expected:return rel
+            if old_expected is None or got!=old_expected:raise RuntimeError('UNKNOWN_HASH:'+rel)
+            if time.monotonic()+2>=deadline:raise RuntimeError('STALE_HASH:'+rel)
+            time.sleep(2)
+          def batch(base,keys,expected,oldmap=None):
+           for i in range(0,len(keys),4):
+            group=keys[i:i+4]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+             futures=[pool.submit(check,base,k,expected[k],None if oldmap is None else oldmap[k]) for k in group]
+             for f in concurrent.futures.as_completed(futures):f.result()
+          def health(base):
+           url=base+'/api/emergency-payment/health'
+           with urllib.request.build_opener(ExactRedirect).open(urllib.request.Request(url,headers={'Origin':origin,'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'AkiyaMetadataRelease/2.0'}),timeout=15) as r:
+            raw=r.read(65537)
+            assert r.status==200 and len(raw)<=65536 and r.geturl()==url
+            h=json.loads(raw);assert h.get('build')=='emergency-payment-v1' and h.get('ready') is True and h.get('amountJpy')==3480
+          mode=os.environ['AKIYA_PARITY_MODE']
+          if mode=='before':
+           # Read-only exact two files of known candidate; any HTTP error is terminal, not bypassed.
+           preview='https://a8dba14a.akiya-pocket-aomori.pages.dev'
+           for k in ('sitemap.xml','aomori-city.html'):check(preview,k,files[k])
+           health(origin)
+           print('EXACT_PREVIOUS_CANDIDATE_TWO_HASHES_AND_LIVE_HEALTH_VERIFIED')
+          elif mode=='after':
+           deadline=time.monotonic()+90
+           for k in changed:check(origin,k,files[k],old[k],deadline)
+           batch(origin,sorted(files),files)
+           health(origin)
+           print('EXACT_PUBLIC_FILE_PARITY',len(files))
+           print('LIVE_METADATA_AND_PAYMENT_HEALTH_VERIFIED')
+          elif mode=='rollback':
+           deadline=time.monotonic()+90
+           for k in changed:check(origin,k,old[k],files[k],deadline)
+           batch(origin,sorted(old),old)
+           print('ROLLBACK_PUBLIC_BYTES_VERIFIED_157')
+          else:raise RuntimeError('BAD_MODE')
+          PY
+      - name: Roll back only this exact deployment on failure
+        if: ${{ always() && (steps.deploy.outcome == 'failure' || (steps.deploy.outcome == 'success' && steps.parity.outcome != 'success')) }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          target="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT";prev="$(cat "$RUNNER_TEMP/previous-id")"
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/current.json"
+          current="$(jq -er '.result.canonical_deployment.id' "$RUNNER_TEMP/current.json")"
+          if [ "$current" = "$prev" ]; then echo ROLLBACK_NOT_REQUIRED;exit 0;fi
+          jq -e --arg sha "$GITHUB_SHA" '.success and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/current.json" >/dev/null
+          curl -fsS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target/deployments/$prev/rollback" -o "$RUNNER_TEMP/rollback.json"
+          jq -e '.success==true' "$RUNNER_TEMP/rollback.json" >/dev/null
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$target" -o "$RUNNER_TEMP/rollback-check.json"
+          jq -e --arg id "$prev" --arg sha "$PREVIOUS_COMMIT" '.success and .result.canonical_deployment.id==$id and .result.canonical_deployment.deployment_trigger.metadata.commit_hash==$sha' "$RUNNER_TEMP/rollback-check.json" >/dev/null
+          export AKIYA_PARITY_MODE=rollback
+          python3 - <<'PY'
+          from pathlib import Path
+          import concurrent.futures,hashlib,json,os,re,urllib.request,urllib.parse,urllib.error,time
+          root=Path('dist');origin=os.environ['ORIGIN'];proof=os.environ['PROOF_FILE'];temp=Path(os.environ['RUNNER_TEMP'])
+          backup=temp/'akiya-original-161'
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          files={p.relative_to(root).as_posix():digest(p.read_bytes()) for p in root.rglob('*') if p.is_file() and p.relative_to(root).as_posix() not in ('_headers','_redirects','_worker.js','_routes.json')}
+          old={p.relative_to(backup).as_posix():digest(p.read_bytes()) for p in backup.rglob('*') if p.is_file() and p.relative_to(backup).as_posix() in files}
+          assert len(files)==157 and files.keys()==old.keys()
+          changed=sorted(k for k in files if files[k]!=old[k]);assert len(changed)==17 and 'sitemap.xml' in changed and 'aomori-city.html' in changed
+          class ExactRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,req,fp,code,msg,hdrs,newurl):
+            src=urllib.parse.urlsplit(req.full_url);dest=urllib.parse.urlsplit(newurl)
+            allowed_paths={src.path[:-5]} if src.path.endswith('.html') else set()
+            if src.path.endswith('/index.html'):allowed_paths.add(src.path[:-10])
+            if code not in (301,302,307,308) or src.scheme!='https' or dest.scheme!='https' or src.netloc!=dest.netloc or dest.path not in allowed_paths or dest.query!=src.query or dest.fragment:raise RuntimeError('UNEXPECTED_REDIRECT:'+src.path+':'+str(code))
+            return super().redirect_request(req,fp,code,msg,hdrs,newurl)
+          def read(base,rel,deadline):
+           url=base+'/'+urllib.parse.quote(rel,safe='/')
+           if time.monotonic()>=deadline:raise RuntimeError('DEADLINE')
+           timeout=max(1,min(15,deadline-time.monotonic()))
+           with urllib.request.build_opener(ExactRedirect).open(urllib.request.Request(url,headers={'User-Agent':'AkiyaMetadataRelease/2.0','Cache-Control':'no-cache','Accept':'*/*'}),timeout=timeout) as r:
+            b=r.read(16*1024*1024+1)
+            if r.status!=200 or len(b)>16*1024*1024 or urllib.parse.urlsplit(r.geturl()).netloc!=urllib.parse.urlsplit(base).netloc:raise RuntimeError('HTTP_OR_SIZE')
+            return digest(b)
+          def check(base,rel,expected,old_expected=None,deadline=None):
+           deadline=deadline or time.monotonic()+15
+           while True:
+            got=read(base,rel,deadline)
+            if got==expected:return rel
+            if old_expected is None or got!=old_expected:raise RuntimeError('UNKNOWN_HASH:'+rel)
+            if time.monotonic()+2>=deadline:raise RuntimeError('STALE_HASH:'+rel)
+            time.sleep(2)
+          def batch(base,keys,expected,oldmap=None):
+           for i in range(0,len(keys),4):
+            group=keys[i:i+4]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+             futures=[pool.submit(check,base,k,expected[k],None if oldmap is None else oldmap[k]) for k in group]
+             for f in concurrent.futures.as_completed(futures):f.result()
+          def health(base):
+           url=base+'/api/emergency-payment/health'
+           with urllib.request.build_opener(ExactRedirect).open(urllib.request.Request(url,headers={'Origin':origin,'Accept':'application/json','Cache-Control':'no-cache','User-Agent':'AkiyaMetadataRelease/2.0'}),timeout=15) as r:
+            raw=r.read(65537)
+            assert r.status==200 and len(raw)<=65536 and r.geturl()==url
+            h=json.loads(raw);assert h.get('build')=='emergency-payment-v1' and h.get('ready') is True and h.get('amountJpy')==3480
+          mode=os.environ['AKIYA_PARITY_MODE']
+          if mode=='before':
+           # Read-only exact two files of known candidate; any HTTP error is terminal, not bypassed.
+           preview='https://a8dba14a.akiya-pocket-aomori.pages.dev'
+           for k in ('sitemap.xml','aomori-city.html'):check(preview,k,files[k])
+           health(origin)
+           print('EXACT_PREVIOUS_CANDIDATE_TWO_HASHES_AND_LIVE_HEALTH_VERIFIED')
+          elif mode=='after':
+           deadline=time.monotonic()+90
+           for k in changed:check(origin,k,files[k],old[k],deadline)
+           batch(origin,sorted(files),files)
+           health(origin)
+           print('EXACT_PUBLIC_FILE_PARITY',len(files))
+           print('LIVE_METADATA_AND_PAYMENT_HEALTH_VERIFIED')
+          elif mode=='rollback':
+           deadline=time.monotonic()+90
+           for k in changed:check(origin,k,old[k],files[k],deadline)
+           batch(origin,sorted(old),old)
+           print('ROLLBACK_PUBLIC_BYTES_VERIFIED_157')
+          else:raise RuntimeError('BAD_MODE')
+          PY
+          echo EXACT_ROLLBACK_COMPLETED
